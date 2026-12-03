@@ -12,7 +12,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:vibration/vibration.dart';
-import '../services/cache_service.dart';
 import '../services/lyrics_models.dart';
 import '../services/media_session_service.dart';
 import 'karaoke_text_fill.dart';
@@ -135,7 +134,7 @@ class LyricsViewState extends State<LyricsView> with TickerProviderStateMixin {
 
       _parallaxTransform.value = Matrix4.identity()
         ..setEntry(3, 2, 0.0007) // Subtle perspective
-        ..translate(offset.dx, offset.dy, 0)
+        ..translateByDouble(offset.dx, offset.dy, 0.0, 1.0)
         ..rotateX(-_pitch * 0.18) // Natural tilt
         ..rotateY(_roll * 0.18);
     });
@@ -1308,10 +1307,6 @@ class _ActiveWordLineState extends State<_ActiveWordLine> {
       _isWordVibrating = false;
       return;
     }
-
-    // Smart Scaling: Use a power curve (1.5) so that low slider values 
-    // feel significantly weaker, while high values stay powerful.
-    final curvedIntensity = globalIntensity * globalIntensity; // squared for better low-end control
 
     for (int i = 1; i <= steps; i++) {
       // Re-read intensity in case it changed mid-word

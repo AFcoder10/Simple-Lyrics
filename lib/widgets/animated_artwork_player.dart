@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -23,144 +26,237 @@ class AnimatedArtworkPlayer extends StatefulWidget {
     this.enableCrossFade = true,
   });
 
+  /// Preloads and holds at most one tall HLS stream initialized & paused in the
+  /// background so opening FullScreenArtwork shows live video immediately.
+  static Future<void> setPreloadedTallUrl(String? url) =>
+      _AnimatedArtworkPlayerState._setPreloadedTallUrl(url);
+
   @override
   State<AnimatedArtworkPlayer> createState() => _AnimatedArtworkPlayerState();
 }
 
 class _AnimatedArtworkPlayerState extends State<AnimatedArtworkPlayer> {
   static final Map<String, VideoPlayerController> _controllerCache = {};
+  static final Map<String, Future<bool>> _inFlightInits = {};
   static final Map<String, int> _refCount = {};
+  static final ValueNotifier<int> _cacheVersion = ValueNotifier<int>(0);
+  static String? _preloadedUrl;
 
   VideoPlayerController? _controller;
   VideoPlayerController? _oldController;
+  String? _activeUrl;
+  String? _oldUrl;
   bool _isInitialized = false;
   bool _showNewVideo = false;
+  bool _tickerEnabled = true;
+
+  static Future<bool> _ensureInitialized(String url) {
+    final existingFuture = _inFlightInits[url];
+    if (existingFuture != null) return existingFuture;
+
+    final existingController = _controllerCache[url];
+    if (existingController != null && existingController.value.isInitialized) {
+      return Future<bool>.value(true);
+    }
+
+    final controller = existingController ??
+        VideoPlayerController.networkUrl(
+          Uri.parse(url),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
+    _controllerCache[url] = controller;
+    _refCount.putIfAbsent(url, () => 0);
+
+    final initFuture = () async {
+      try {
+        await controller.initialize();
+        await controller.setLooping(true);
+        await controller.setVolume(0.0);
+        _cacheVersion.value++;
+        return true;
+      } catch (e) {
+        debugPrint('AnimatedArtworkPlayer initialization error: $e');
+        return false;
+      } finally {
+        _inFlightInits.remove(url);
+      }
+    }();
+
+    _inFlightInits[url] = initFuture;
+    return initFuture;
+  }
+
+  static Future<void> _setPreloadedTallUrl(String? url) async {
+    final normalized = (url != null && url.isNotEmpty) ? url : null;
+    if (_preloadedUrl == normalized) return;
+
+    final previousPreload = _preloadedUrl;
+    _preloadedUrl = normalized;
+
+    if (previousPreload != null && (_refCount[previousPreload] ?? 0) <= 0) {
+      final oldCtrl = _controllerCache.remove(previousPreload);
+      _refCount.remove(previousPreload);
+      _inFlightInits.remove(previousPreload);
+      oldCtrl?.dispose();
+    }
+
+    if (normalized == null || !supportsVideoPlayback) return;
+
+    final ok = await _ensureInitialized(normalized);
+    final ctrl = _controllerCache[normalized];
+    if (ctrl == null) return;
+
+    if (!ok ||
+        (_preloadedUrl != normalized && (_refCount[normalized] ?? 0) <= 0)) {
+      if ((_refCount[normalized] ?? 0) <= 0) {
+        _controllerCache.remove(normalized);
+        _refCount.remove(normalized);
+        ctrl.dispose();
+      }
+      return;
+    }
+
+    if ((_refCount[normalized] ?? 0) <= 0 && ctrl.value.isPlaying) {
+      await ctrl.pause();
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    _initializePlayer(widget.url);
+    _initializePlayer(widget.url, fromInit: true);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final ctrl = _controller;
+    if (ctrl != null && ctrl.value.isInitialized) {
+      if (!_tickerEnabled && ctrl.value.isPlaying) {
+        unawaited(ctrl.pause());
+      } else if (_tickerEnabled && !ctrl.value.isPlaying) {
+        unawaited(ctrl.play());
+      }
+    }
   }
 
   @override
   void didUpdateWidget(covariant AnimatedArtworkPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.url != oldWidget.url) {
-      _transitionToNewUrl(widget.url);
+      _transitionToNewUrl(oldWidget.url, widget.url);
     }
   }
 
-  Future<void> _initializePlayer(String url) async {
-    if (url.isEmpty) return;
+  Future<void> _initializePlayer(String url, {bool fromInit = false}) async {
+    if (url.isEmpty || !supportsVideoPlayback) return;
 
-    // video_player has no Windows backend, so fall back to the static
-    // placeholder rather than throwing MissingPluginException.
-    if (!supportsVideoPlayback) return;
+    _activeUrl = url;
+    final cached = _controllerCache[url];
+    final alreadyReady = cached != null && cached.value.isInitialized;
+    _refCount[url] = (_refCount[url] ?? 0) + 1;
 
-    VideoPlayerController controller;
-    bool isNew = false;
+    if (alreadyReady) {
+      _controller = cached;
+      _isInitialized = true;
+      _showNewVideo = true;
+      if (_tickerEnabled && !cached.value.isPlaying) {
+        unawaited(cached.play());
+      }
+      if (!fromInit && mounted) {
+        setState(() {});
+      }
+      return;
+    }
 
-    if (_controllerCache.containsKey(url)) {
-      controller = _controllerCache[url]!;
-      _refCount[url] = (_refCount[url] ?? 0) + 1;
-    } else {
-      controller = VideoPlayerController.networkUrl(
-        Uri.parse(url),
-        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-      );
-      _controllerCache[url] = controller;
-      _refCount[url] = 1;
-      isNew = true;
+    final ok = await _ensureInitialized(url);
+    final controller = _controllerCache[url];
+
+    if (!mounted || _activeUrl != url || !ok || controller == null) {
+      _releaseController(url, controller);
+      return;
     }
 
     _controller = controller;
-
-    try {
-      if (isNew) {
-        await controller.initialize();
-        if (!mounted || _controller != controller) {
-          _disposeController(url, controller);
-          return;
-        }
-        await controller.setLooping(true);
-        await controller.setVolume(0.0);
-        await controller.play();
-      } else if (!controller.value.isInitialized) {
-        // Wait for the other instance to finish initializing it
-        while (!controller.value.isInitialized && mounted && _controller == controller) {
-          await Future.delayed(const Duration(milliseconds: 100));
-        }
-      }
-
-      if (mounted && _controller == controller) {
-        setState(() {
-          _isInitialized = true;
-          _showNewVideo = true;
-        });
-      }
-
-      // Safely dispose old controller after transition is done
-      if (_oldController != null) {
-        final oldUrl = widget.url; // We need the old URL to decrement ref count. Wait, widget.url is the NEW url here!
-        // Actually, we can just store the old url in a variable when transitioning
-      }
-    } catch (e) {
-      // ignore: avoid_print
-      print("AnimatedArtworkPlayer initialization error: $e");
-      if (mounted && _controller == controller) {
-        setState(() {
-          _isInitialized = false;
-        });
-      }
-      _disposeController(url, controller);
+    if (_tickerEnabled && !controller.value.isPlaying) {
+      await controller.play();
     }
+
+    if (!mounted || _activeUrl != url) {
+      _releaseController(url, controller);
+      return;
+    }
+
+    setState(() {
+      _isInitialized = true;
+      _showNewVideo = true;
+    });
   }
 
-  void _disposeController(String url, VideoPlayerController controller) {
-    if (_refCount.containsKey(url)) {
-      _refCount[url] = _refCount[url]! - 1;
-      if (_refCount[url]! <= 0) {
-        controller.dispose();
-        _controllerCache.remove(url);
+  void _releaseController(String url, VideoPlayerController? controller) {
+    if (!_refCount.containsKey(url)) {
+      controller?.dispose();
+      return;
+    }
+    final next = _refCount[url]! - 1;
+    if (next <= 0) {
+      if (_preloadedUrl == url && controller != null) {
+        // Keep the current track's preloaded tall stream initialized & paused
+        // so re-opening FullScreenArtwork resumes immediately.
+        _refCount[url] = 0;
+        if (controller.value.isInitialized && controller.value.isPlaying) {
+          controller.pause();
+        }
+      } else {
         _refCount.remove(url);
+        _controllerCache.remove(url);
+        controller?.dispose();
       }
     } else {
-      controller.dispose();
+      _refCount[url] = next;
     }
   }
 
-  String? _oldUrl;
-
-  void _transitionToNewUrl(String newUrl) {
+  void _transitionToNewUrl(String previousUrl, String newUrl) {
     if (!supportsVideoPlayback) return;
 
     if (!widget.enableCrossFade) {
-      if (_controller != null) {
-        _disposeController(widget.url, _controller!);
+      if (_controller != null || _activeUrl == previousUrl) {
+        _releaseController(previousUrl, _controller);
         _controller = null;
       }
       _oldController = null;
+      _oldUrl = null;
       _isInitialized = false;
       _showNewVideo = true;
       _initializePlayer(newUrl);
       return;
     }
-    // Save current as old controller for cross-fade
+
+    if (_oldController != null && _oldUrl != null) {
+      _releaseController(_oldUrl!, _oldController);
+      _oldController = null;
+      _oldUrl = null;
+    }
+
     if (_controller != null && _isInitialized) {
       _oldController = _controller;
-      _oldUrl = widget.url; // store the old URL for proper disposal
+      _oldUrl = previousUrl;
       _showNewVideo = false;
+      _controller = null;
 
-      // Dispose it after fade
       final urlToDispose = _oldUrl!;
       final ctrlToDispose = _oldController!;
-      _oldController = null;
       Future.delayed(const Duration(milliseconds: 600), () {
-        _disposeController(urlToDispose, ctrlToDispose);
+        if (mounted && _oldController == ctrlToDispose) {
+          _oldController = null;
+          _oldUrl = null;
+        }
+        _releaseController(urlToDispose, ctrlToDispose);
       });
-
-    } else if (_controller != null) {
-      _disposeController(widget.url, _controller!);
+    } else if (_activeUrl == previousUrl) {
+      _releaseController(previousUrl, _controller);
       _controller = null;
     }
 
@@ -170,11 +266,11 @@ class _AnimatedArtworkPlayerState extends State<AnimatedArtworkPlayer> {
 
   @override
   void dispose() {
-    if (_controller != null) {
-      _disposeController(widget.url, _controller!);
+    if (_activeUrl != null) {
+      _releaseController(_activeUrl!, _controller);
     }
     if (_oldController != null && _oldUrl != null) {
-      _disposeController(_oldUrl!, _oldController!);
+      _releaseController(_oldUrl!, _oldController);
     }
     super.dispose();
   }
@@ -359,6 +455,109 @@ class _MediaKitArtworkState extends State<_MediaKitArtwork> {
           wakelock: false,
         ),
       ],
+    );
+  }
+}
+
+/// Renders a vertically mirrored, softly blurred live extension of the bottom
+/// edge of an active [AnimatedArtworkPlayer] stream without spawning a second
+/// video decoder or using expensive full-screen [BackdropFilter] readbacks.
+class AnimatedArtworkReflection extends StatelessWidget {
+  final String url;
+  final Widget placeholder;
+
+  const AnimatedArtworkReflection({
+    super.key,
+    required this.url,
+    required this.placeholder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!supportsVideoPlayback || url.isEmpty) {
+      return placeholder;
+    }
+
+    return ValueListenableBuilder<int>(
+      valueListenable: _AnimatedArtworkPlayerState._cacheVersion,
+      builder: (context, _, _) {
+        final controller = _AnimatedArtworkPlayerState._controllerCache[url];
+        if (controller == null || !controller.value.isInitialized) {
+          return placeholder;
+        }
+
+        final videoSize = controller.value.size;
+        if (videoSize.width <= 0 || videoSize.height <= 0) {
+          return placeholder;
+        }
+
+        return ClipRect(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Cache the static blurred album-art glow separately so video
+              // frames never re-run its Gaussian blur filter.
+              RepaintBoundary(child: placeholder),
+              // Single mirrored, softly blurred live pass over the cached glow.
+              RepaintBoundary(
+                child: Opacity(
+                  opacity: 0.78,
+                  child: FittedBox(
+                    fit: BoxFit.cover,
+                    alignment: Alignment.topCenter,
+                    clipBehavior: Clip.hardEdge,
+                    child: SizedBox(
+                      width: 84,
+                      height: 118,
+                      child: ImageFiltered(
+                        imageFilter: ui.ImageFilter.blur(
+                          sigmaX: 10,
+                          sigmaY: 12,
+                          tileMode: ui.TileMode.clamp,
+                        ),
+                        child: Transform.scale(
+                          scaleY: -1.0,
+                          alignment: Alignment.center,
+                          child: FittedBox(
+                            fit: BoxFit.cover,
+                            alignment: Alignment.bottomCenter,
+                            clipBehavior: Clip.hardEdge,
+                            child: ClipRect(
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                heightFactor: 0.72,
+                                child: SizedBox(
+                                  width: videoSize.width,
+                                  height: videoSize.height,
+                                  child: VideoPlayer(controller),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0x00000000),
+                      Color(0x22000000),
+                      Color(0x52000000),
+                    ],
+                    stops: [0.0, 0.52, 1.0],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

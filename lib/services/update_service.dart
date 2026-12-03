@@ -74,14 +74,9 @@ class UpdateService {
     if (!supportsApkUpdater) return;
 
     try {
-      Directory? dir;
-      if (Platform.isAndroid) {
-        dir = await getExternalStorageDirectory() ?? await getTemporaryDirectory();
-      } else {
-        dir = await getTemporaryDirectory();
-      }
-      
-      if (dir == null) return;
+      final Directory dir = Platform.isAndroid
+          ? (await getExternalStorageDirectory() ?? await getTemporaryDirectory())
+          : await getTemporaryDirectory();
 
       if (!dir.existsSync()) {
         dir.createSync(recursive: true);

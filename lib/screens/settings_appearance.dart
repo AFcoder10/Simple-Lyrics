@@ -1,182 +1,122 @@
-import 'package:simple_lyrics/core/font_fallbacks.dart';
 import 'package:flutter/material.dart';
+
+import '../core/font_fallbacks.dart';
 import '../core/settings_route.dart';
 import '../services/settings_service.dart';
+import '../widgets/settings_ui.dart';
 import 'settings_background.dart';
 
 class AppearanceSettingsScreen extends StatelessWidget {
   /// Hosted inside the desktop settings pane, which supplies its own title, so
-  /// the section drops its back-arrow [AppBar] rather than rendering a second
-  /// one the user cannot usefully press.
+  /// the section drops its back-arrow AppBar cleanly.
   final bool embedded;
 
   const AppearanceSettingsScreen({super.key, this.embedded = false});
 
-  @override
-  Widget build(BuildContext context) {
-
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0A),
-      appBar: embedded ? null : AppBar(
-        backgroundColor: const Color(0xFF0A0A0A),
-        elevation: 0,
-        title: const Text(
-          'Appearance',
-          style: TextStyle(
-            fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks,
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-          ),
-        ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white70, size: 20),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-        children: [
-          // OLED protection removed
-          const SizedBox(height: 16),
-          ValueListenableBuilder<bool>(
-            valueListenable: SettingsService().animatedArtworkEnabled,
-            builder: (context, enabled, _) {
-              return _buildSettingTile(
-                title: 'Animated Artwork',
-                subtitle: 'Play looping motion artwork when available',
-                icon: Icons.play_circle_outline_rounded,
-                showBeta: true,
-                trailing: Switch.adaptive(
-                  value: enabled,
-                  activeThumbColor: const Color(0xFF00C853), // Modern premium green
-                  onChanged: (val) {
-                    SettingsService().animatedArtworkEnabled.value = val;
-                  },
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 4),
-          ValueListenableBuilder<bool>(
-            valueListenable: SettingsService().showBackgroundInFullScreenArtwork,
-            builder: (context, enabled, _) {
-              return _buildSettingTile(
-                title: 'Full Screen Background',
-                subtitle: 'Show ambient background instead of solid black behind artwork',
-                icon: Icons.layers_outlined,
-                trailing: Switch.adaptive(
-                  value: enabled,
-                  activeThumbColor: const Color(0xFF00C853),
-                  onChanged: (val) {
-                    SettingsService().showBackgroundInFullScreenArtwork.value = val;
-                  },
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 4),
-          _buildSettingTile(
-            title: 'Background Style',
-            subtitle: 'Customize the lyrics background atmosphere',
-            icon: Icons.wallpaper_rounded,
-            trailing: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white24, size: 16),
-            onTap: () {
-              Navigator.of(context).push(
-                buildSettingsRoute(const BackgroundSettingsScreen()),
-              );
-            },
-          ),
-          const SizedBox(height: 20),
-        ],
-      ),
-    );
+  String _styleLabel(BackgroundStyle style) {
+    switch (style) {
+      case BackgroundStyle.spinningBlur:
+        return 'Dynamic Blur';
+      case BackgroundStyle.acrylic:
+        return 'Acrylic Texture';
+      case BackgroundStyle.staticColor:
+        return 'Static Color';
+    }
   }
 
-  Widget _buildSettingTile({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Widget trailing,
-    VoidCallback? onTap,
-    bool showBeta = false,
-  }) {
-    return Stack(
+  @override
+  Widget build(BuildContext context) {
+    final settings = SettingsService();
+
+    return SettingsScaffold(
+      title: 'Appearance',
+      embedded: embedded,
       children: [
-        Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Material(
-              type: MaterialType.transparency,
-              child: ListTile(
-                onTap: onTap,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                leading: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.05),
-                    shape: BoxShape.circle,
+        const SettingsSectionHeader('Background & Artwork'),
+        SettingsGroup(
+          children: [
+            ValueListenableBuilder<BackgroundStyle>(
+              valueListenable: settings.backgroundStyle,
+              builder: (context, style, _) {
+                return SettingsRow(
+                  title: 'Background Style',
+                  subtitle: 'Customize the lyrics background atmosphere',
+                  icon: Icons.wallpaper_rounded,
+                  iconColor: const Color(0xFFAB7DF8),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _styleLabel(style),
+                        style: TextStyle(
+                          fontFamily: 'Display',
+                          fontFamilyFallback: kGlobalFontFallbacks,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.white.withValues(alpha: 0.48),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        color: Colors.white24,
+                      ),
+                    ],
                   ),
-                  child: Icon(icon, color: Colors.white70, size: 24),
-                ),
-                title: Text(
-                  title,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 17,
-                    fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks,
-                    fontWeight: FontWeight(1000),
+                  onTap: () => Navigator.of(context).push(
+                    buildSettingsRoute(const BackgroundSettingsScreen()),
                   ),
-                ),
-                subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    subtitle,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.5),
-                      fontSize: 14,
-                      fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ),
-                trailing: trailing,
-              ),
+                );
+              },
             ),
-          ),
+            ValueListenableBuilder<bool>(
+              valueListenable: settings.animatedArtworkEnabled,
+              builder: (context, enabled, _) {
+                return SettingsToggleRow(
+                  title: 'Animated Artwork',
+                  subtitle: 'Play looping motion artwork when available',
+                  icon: Icons.play_circle_outline_rounded,
+                  iconColor: const Color(0xFFFF5E7E),
+                  showBeta: true,
+                  value: enabled,
+                  onChanged: (val) => settings.animatedArtworkEnabled.value = val,
+                );
+              },
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: settings.showBackgroundInFullScreenArtwork,
+              builder: (context, enabled, _) {
+                return SettingsToggleRow(
+                  title: 'Full Screen Background',
+                  subtitle: 'Show ambient background behind full-screen artwork',
+                  icon: Icons.layers_outlined,
+                  iconColor: const Color(0xFF4CC9F0),
+                  value: enabled,
+                  onChanged: (val) =>
+                      settings.showBackgroundInFullScreenArtwork.value = val,
+                );
+              },
+            ),
+          ],
         ),
-        if (showBeta)
-          Positioned(
-            top: 8,
-            right: 8,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: const Color(0xFF00C853).withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(
-                  color: const Color(0xFF00C853).withValues(alpha: 0.4),
-                  width: 0.5,
-                ),
-              ),
-              child: const Text(
-                'BETA',
-                style: TextStyle(
-                  color: Color(0xFF00C853),
-                  fontSize: 8,
-                  fontWeight: FontWeight(1000),
-                  fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks,
-                  letterSpacing: 0.5,
-                ),
-              ),
+        const SettingsSectionHeader('Performance'),
+        SettingsGroup(
+          children: [
+            ValueListenableBuilder<bool>(
+              valueListenable: settings.performanceModeEnabled,
+              builder: (context, enabled, _) {
+                return SettingsToggleRow(
+                  title: 'Performance Mode',
+                  subtitle: 'Use static backdrop & simplify fades to save battery',
+                  icon: Icons.bolt_rounded,
+                  iconColor: const Color(0xFFFFB74D),
+                  value: enabled,
+                  onChanged: (val) => settings.performanceModeEnabled.value = val,
+                );
+              },
             ),
-          ),
+          ],
+        ),
       ],
     );
   }

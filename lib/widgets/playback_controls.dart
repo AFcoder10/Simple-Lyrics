@@ -1,5 +1,4 @@
 import 'package:simple_lyrics/core/font_fallbacks.dart';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../models/media_state.dart';
 import '../services/media_session_service.dart';

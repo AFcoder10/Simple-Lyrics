@@ -10,6 +10,7 @@ import 'services/settings_service.dart';
 import 'widgets/desktop_shortcuts.dart';
 
 import 'core/font_fallbacks.dart';
+import 'core/platform_capabilities.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,8 +32,10 @@ void main() async {
   await SettingsService().init();
 
   // media_kit needs the native libmpv bindings initialized once on the main
-  // isolate before any Player is constructed.
-  MediaKit.ensureInitialized();
+  // isolate before any Player is constructed (desktop only; mobile uses ExoPlayer).
+  if (supportsAnimatedArtwork) {
+    MediaKit.ensureInitialized();
+  }
 
   runApp(const SimpleLyricsApp());
 }

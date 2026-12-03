@@ -1,6 +1,8 @@
-import 'package:simple_lyrics/core/font_fallbacks.dart';
 import 'package:flutter/material.dart';
+
+import '../core/font_fallbacks.dart';
 import '../services/settings_service.dart';
+import '../widgets/settings_ui.dart';
 
 class BackgroundSettingsScreen extends StatelessWidget {
   const BackgroundSettingsScreen({super.key});
@@ -9,115 +11,61 @@ class BackgroundSettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = SettingsService();
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0A0A0A),
-        elevation: 0,
-        title: const Text(
-          'Background Style',
-          style: TextStyle(fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks, fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white),
+    return SettingsScaffold(
+      title: 'Background Style',
+      children: [
+        const SettingsSectionHeader('Select Style'),
+        ValueListenableBuilder<BackgroundStyle>(
+          valueListenable: settings.backgroundStyle,
+          builder: (context, currentStyle, _) {
+            return SettingsGroup(
+              margin: const EdgeInsets.only(bottom: 8),
+              children: [
+                for (final style in BackgroundStyle.values)
+                  _buildStyleOptionTile(
+                    style: style,
+                    selected: style == currentStyle,
+                    onTap: () => settings.backgroundStyle.value = style,
+                  ),
+              ],
+            );
+          },
         ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white70, size: 20),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-        children: [
-          _buildSettingSection(
-            title: 'Select Background',
-            child: ValueListenableBuilder<BackgroundStyle>(
-              valueListenable: settings.backgroundStyle,
-              builder: (context, currentStyle, _) {
-                return Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                  ),
-                  child: Theme(
-                    data: Theme.of(context).copyWith(
-                      canvasColor: const Color(0xFF161616),
-                      splashColor: Colors.transparent,
-                    ),
-                    child: DropdownButtonFormField<BackgroundStyle>(
-                      initialValue: currentStyle,
-                      decoration: const InputDecoration(
-                        contentPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                        border: InputBorder.none,
-                      ),
-                      icon: const Icon(Icons.expand_more_rounded, color: Colors.white38),
-                      dropdownColor: const Color(0xFF161616),
-                      borderRadius: BorderRadius.circular(20),
-                      items: BackgroundStyle.values.map((style) {
-                        return DropdownMenuItem<BackgroundStyle>(
-                          value: style,
-                          child: Row(
-                            children: [
-                              Icon(_getIconForStyle(style), color: Colors.white70, size: 20),
-                              const SizedBox(width: 12),
-                              Text(
-                                _getStyleName(style),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w500,
-                                  fontFamily: 'Inter', fontFamilyFallback: kGlobalFontFallbacks,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (BackgroundStyle? newStyle) {
-                        if (newStyle != null) {
-                          settings.backgroundStyle.value = newStyle;
-                        }
-                      },
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          ValueListenableBuilder<BackgroundStyle>(
-            valueListenable: settings.backgroundStyle,
-            builder: (context, currentStyle, _) {
-              return AnimatedSize(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.topCenter,
-                clipBehavior: Clip.hardEdge,
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  layoutBuilder: (currentChild, previousChildren) {
-                    return Stack(
-                      alignment: Alignment.topCenter,
-                      children: [
-                        for (final prev in previousChildren)
-                          Positioned(top: 0, left: 0, right: 0, child: prev),
-                        ?currentChild,
-                      ],
-                    );
-                  },
-                  child: KeyedSubtree(
-                    key: ValueKey(currentStyle),
-                    child: _buildStyleOptions(currentStyle, settings),
-                  ),
+        ValueListenableBuilder<BackgroundStyle>(
+          valueListenable: settings.backgroundStyle,
+          builder: (context, currentStyle, _) {
+            return AnimatedSize(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              clipBehavior: Clip.hardEdge,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (currentChild, previousChildren) {
+                  return Stack(
+                    alignment: Alignment.topCenter,
+                    children: [
+                      for (final prev in previousChildren)
+                        Positioned(top: 0, left: 0, right: 0, child: prev),
+                      ?currentChild,
+                    ],
+                  );
+                },
+                child: KeyedSubtree(
+                  key: ValueKey(currentStyle),
+                  child: _buildStyleOptions(currentStyle, settings),
                 ),
-              );
-            },
-          ),
-          const SizedBox(height: 20),
-          _buildInfoTile(
-            'Each style is optimized for performance and ensures lyric legibility by automatically adjusting brightness based on the current artwork.',
-          ),
-        ],
-      ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+        const SettingsInfoNote(
+          'Each style is optimized for performance and keeps lyrics readable by adapting brightness automatically to the current cover.',
+        ),
+      ],
     );
   }
 
@@ -127,23 +75,35 @@ class BackgroundSettingsScreen extends StatelessWidget {
         return _buildOptionsGroup(
           title: 'Dynamic Blur Settings',
           rows: [
-            _buildSliderRow(
-              label: 'Blur Intensity',
-              icon: Icons.blur_linear_rounded,
+            ValueListenableBuilder<double>(
               valueListenable: settings.blurIntensity,
-              min: 0.0,
-              max: 80.0,
+              builder: (context, val, _) => SettingsSliderRow(
+                label: 'Blur Intensity',
+                icon: Icons.blur_linear_rounded,
+                iconColor: const Color(0xFFAB7DF8),
+                value: val,
+                min: 0.0,
+                max: 80.0,
+                formattedValue: val.toStringAsFixed(1),
+                onChanged: (next) => settings.blurIntensity.value = next,
+              ),
             ),
-            _buildSliderRow(
-              label: 'Animation Speed',
-              icon: Icons.speed_rounded,
+            ValueListenableBuilder<double>(
               valueListenable: settings.blurAnimationSpeed,
-              min: 0.2,
-              max: 3.0,
+              builder: (context, val, _) => SettingsSliderRow(
+                label: 'Animation Speed',
+                icon: Icons.speed_rounded,
+                iconColor: const Color(0xFF4CC9F0),
+                value: val,
+                min: 0.2,
+                max: 3.0,
+                formattedValue: '${val.toStringAsFixed(1)}x',
+                onChanged: (next) => settings.blurAnimationSpeed.value = next,
+              ),
             ),
           ],
           onReset: () {
-            settings.blurIntensity.value = 10.0;
+            settings.blurIntensity.value = 4.5;
             settings.blurAnimationSpeed.value = 1.0;
           },
         );
@@ -151,12 +111,18 @@ class BackgroundSettingsScreen extends StatelessWidget {
         return _buildOptionsGroup(
           title: 'Acrylic Texture Settings',
           rows: [
-            _buildSliderRow(
-              label: 'Grain Intensity',
-              icon: Icons.grain_rounded,
+            ValueListenableBuilder<double>(
               valueListenable: settings.grainIntensity,
-              min: 0.0,
-              max: 0.15,
+              builder: (context, val, _) => SettingsSliderRow(
+                label: 'Grain Intensity',
+                icon: Icons.grain_rounded,
+                iconColor: const Color(0xFF4CC9F0),
+                value: val,
+                min: 0.0,
+                max: 0.15,
+                formattedValue: val.toStringAsFixed(2),
+                onChanged: (next) => settings.grainIntensity.value = next,
+              ),
             ),
           ],
           onReset: () {
@@ -167,19 +133,31 @@ class BackgroundSettingsScreen extends StatelessWidget {
         return _buildOptionsGroup(
           title: 'Static Color Settings',
           rows: [
-            _buildSliderRow(
-              label: 'Vibrancy',
-              icon: Icons.contrast_rounded,
+            ValueListenableBuilder<double>(
               valueListenable: settings.staticVibrancy,
-              min: 0.0,
-              max: 3.0,
+              builder: (context, val, _) => SettingsSliderRow(
+                label: 'Vibrancy',
+                icon: Icons.contrast_rounded,
+                iconColor: const Color(0xFFFF5E7E),
+                value: val,
+                min: 0.0,
+                max: 3.0,
+                formattedValue: '${val.toStringAsFixed(1)}x',
+                onChanged: (next) => settings.staticVibrancy.value = next,
+              ),
             ),
-            _buildSliderRow(
-              label: 'Contrast',
-              icon: Icons.brightness_medium_rounded,
+            ValueListenableBuilder<double>(
               valueListenable: settings.staticContrast,
-              min: 0.2,
-              max: 2.5,
+              builder: (context, val, _) => SettingsSliderRow(
+                label: 'Contrast',
+                icon: Icons.brightness_medium_rounded,
+                iconColor: const Color(0xFFFFB74D),
+                value: val,
+                min: 0.2,
+                max: 2.5,
+                formattedValue: '${val.toStringAsFixed(1)}x',
+                onChanged: (next) => settings.staticContrast.value = next,
+              ),
             ),
           ],
           onReset: () {
@@ -196,163 +174,169 @@ class BackgroundSettingsScreen extends StatelessWidget {
     required VoidCallback onReset,
   }) {
     return Column(
-      children: [
-        const SizedBox(height: 20),
-        _buildSettingSection(
-          title: title,
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.05),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            child: Column(
-              children: [
-                for (final row in rows) ...[
-                  row,
-                  const Divider(color: Colors.white10, height: 1),
-                ],
-                TextButton.icon(
-                  onPressed: onReset,
-                  icon: const Icon(Icons.refresh_rounded, size: 18, color: Colors.white70),
-                  label: const Text(
-                    'Reset Defaults',
-                    style: TextStyle(color: Colors.white70, fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks),
-                  ),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    minimumSize: const Size(double.infinity, 0),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSettingSection({required String title, required Widget child}) {
-    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 12, top: 10),
-          child: Text(
-            title.toUpperCase(),
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.4),
-              fontSize: 12,
-              fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
+        const SizedBox(height: 10),
+        SettingsSectionHeader(title),
+        SettingsGroup(
+          children: [
+            ...rows,
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: onReset,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.refresh_rounded,
+                        size: 17,
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Reset Defaults',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.78),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: 'Display',
+                          fontFamilyFallback: kGlobalFontFallbacks,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
+          ],
         ),
-        child,
       ],
     );
   }
 
-  Widget _buildInfoTile(String text) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.03),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.info_outline_rounded, color: Colors.white38, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.4),
-                fontSize: 13,
-                fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks,
-                fontWeight: FontWeight.w400,
-                height: 1.4,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSliderRow({
-    required String label,
-    required IconData icon,
-    required ValueNotifier<double> valueListenable,
-    required double min,
-    required double max,
+  Widget _buildStyleOptionTile({
+    required BackgroundStyle style,
+    required bool selected,
+    required VoidCallback onTap,
   }) {
-    return ValueListenableBuilder<double>(
-      valueListenable: valueListenable,
-      builder: (context, val, _) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          color: selected
+              ? kSettingsAccent.withValues(alpha: 0.10)
+              : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Icon(icon, color: Colors.white70, size: 18),
-                  const SizedBox(width: 12),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: 'Inter', fontFamilyFallback: kGlobalFontFallbacks,
-                    ),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: selected
+                      ? kSettingsAccent.withValues(alpha: 0.18)
+                      : Colors.white.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: selected
+                        ? kSettingsAccent.withValues(alpha: 0.45)
+                        : Colors.transparent,
                   ),
-                ],
-              ),
-              SliderTheme(
-                data: SliderThemeData(
-                  activeTrackColor: Colors.white,
-                  inactiveTrackColor: Colors.white24,
-                  thumbColor: Colors.white,
-                  overlayColor: Colors.white.withValues(alpha: 0.1),
-                  trackHeight: 3,
-                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
                 ),
-                child: Slider(
-                  value: val,
-                  min: min,
-                  max: max,
-                  onChanged: (newVal) => valueListenable.value = newVal,
+                child: Icon(
+                  _getIconForStyle(style),
+                  color: selected ? kSettingsAccent : Colors.white70,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _getStyleName(style),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15.5,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        fontFamily: 'Display',
+                        fontFamilyFallback: kGlobalFontFallbacks,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _getStyleDescription(style),
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.48),
+                        fontSize: 12.5,
+                        fontFamily: 'Display',
+                        fontFamilyFallback: kGlobalFontFallbacks,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              AnimatedScale(
+                scale: selected ? 1.0 : 0.6,
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                child: AnimatedOpacity(
+                  opacity: selected ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 150),
+                  child: const Icon(
+                    Icons.check_circle_rounded,
+                    color: kSettingsAccent,
+                    size: 20,
+                  ),
                 ),
               ),
             ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
   String _getStyleName(BackgroundStyle style) {
     switch (style) {
-      case BackgroundStyle.spinningBlur: return 'Dynamic Blur';
-      case BackgroundStyle.acrylic: return 'Acrylic Texture';
-      case BackgroundStyle.staticColor: return 'Static Color';
+      case BackgroundStyle.spinningBlur:
+        return 'Dynamic Blur';
+      case BackgroundStyle.acrylic:
+        return 'Acrylic Texture';
+      case BackgroundStyle.staticColor:
+        return 'Static Color';
+    }
+  }
+
+  String _getStyleDescription(BackgroundStyle style) {
+    switch (style) {
+      case BackgroundStyle.spinningBlur:
+        return 'Flowing vibrant artwork colors';
+      case BackgroundStyle.acrylic:
+        return 'Frosted glass sheen & fine grain';
+      case BackgroundStyle.staticColor:
+        return 'Minimal color-matched gradient';
     }
   }
 
   IconData _getIconForStyle(BackgroundStyle style) {
     switch (style) {
-      case BackgroundStyle.spinningBlur: return Icons.auto_awesome_rounded;
-      case BackgroundStyle.acrylic: return Icons.blur_on_rounded;
-      case BackgroundStyle.staticColor: return Icons.palette_rounded;
+      case BackgroundStyle.spinningBlur:
+        return Icons.auto_awesome_rounded;
+      case BackgroundStyle.acrylic:
+        return Icons.blur_on_rounded;
+      case BackgroundStyle.staticColor:
+        return Icons.palette_rounded;
     }
   }
 }

@@ -176,6 +176,9 @@ class CacheService {
       String? tallMasterUrl;
       String? squareMasterUrl;
       String? staticArtworkUrl;
+      String? matchedAlbum;
+      String? isrc;
+      int? durationMs;
       if (await metaFile.exists()) {
         try {
           final content = await metaFile.readAsString();
@@ -183,6 +186,10 @@ class CacheService {
           tallMasterUrl = metaData['tall_master_url'] as String?;
           squareMasterUrl = metaData['square_master_url'] as String?;
           staticArtworkUrl = metaData['static_artwork_url'] as String?;
+          matchedAlbum = metaData['matched_album'] as String?;
+          isrc = metaData['isrc'] as String?;
+          final rawDur = metaData['duration_ms'];
+          if (rawDur is int) durationMs = rawDur;
         } catch (_) {}
       }
 
@@ -197,6 +204,9 @@ class CacheService {
         tallMasterUrl: tallMasterUrl,
         squareMasterUrl: squareMasterUrl,
         staticArtworkUrl: staticArtworkUrl,
+        matchedAlbum: matchedAlbum,
+        isrc: isrc,
+        durationMs: durationMs,
       );
     } catch (_) {
       return null;
@@ -210,6 +220,9 @@ class CacheService {
     String? tallMasterUrl,
     String? squareMasterUrl,
     String? staticArtworkUrl,
+    String? matchedAlbum,
+    String? isrc,
+    int? durationMs,
     String? title,
     String? artist,
   }) async {
@@ -236,6 +249,13 @@ class CacheService {
       if (tallMasterUrl != null) metaData['tall_master_url'] = tallMasterUrl;
       if (squareMasterUrl != null) metaData['square_master_url'] = squareMasterUrl;
       if (staticArtworkUrl != null) metaData['static_artwork_url'] = staticArtworkUrl;
+      if (matchedAlbum != null && matchedAlbum.isNotEmpty) {
+        metaData['matched_album'] = matchedAlbum;
+      }
+      if (isrc != null && isrc.isNotEmpty) metaData['isrc'] = isrc;
+      if (durationMs != null && durationMs >= 1000) {
+        metaData['duration_ms'] = durationMs;
+      }
       
       if (metaData.isNotEmpty) {
         await metaFile.writeAsString(jsonEncode(metaData), flush: true);
@@ -438,6 +458,9 @@ class CachedArtworkBytes {
   final String? tallMasterUrl;
   final String? squareMasterUrl;
   final String? staticArtworkUrl;
+  final String? matchedAlbum;
+  final String? isrc;
+  final int? durationMs;
 
   const CachedArtworkBytes({
     required this.largeBytes,
@@ -445,6 +468,9 @@ class CachedArtworkBytes {
     this.tallMasterUrl,
     this.squareMasterUrl,
     this.staticArtworkUrl,
+    this.matchedAlbum,
+    this.isrc,
+    this.durationMs,
   });
 }
 

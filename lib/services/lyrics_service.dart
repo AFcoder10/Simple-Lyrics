@@ -14,38 +14,44 @@ import 'ttml_parser.dart';
 /// structured [LyricsData].
 class LyricsService {
   static const _apiUrl = 'https://bareminimum-lyrics.vercel.app/api/v1/lyrics';
+  static const _requestTimeout = Duration(seconds: 12);
+  static const _maxMemoryCacheEntries = 100;
 
-  final HttpClient _client = HttpClient();
+  final HttpClient _client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 8);
   final Map<String, String> _lyricsCache = {};
 
   /// Fetch and parse lyrics for the given song and artist.
   ///
-  /// Returns [LyricsData] with parsed lines, or an empty result
-  /// if lyrics are not found or an error occurs.
+  /// Forwards optional [albumName], [durationMs], and [isrc] hints per the
+  /// bareminimum-lyrics `/api/v1/lyrics` contract so the backend's scorer and
+  /// edition filter can disambiguate singles, remixes, and live releases.
   Future<LyricsData> fetchLyrics({
     required String songName,
     required String artistName,
+    String? albumName,
+    int? durationMs,
+    String? isrc,
   }) async {
-    if (songName.isEmpty || songName == 'No media playing') {
+    final rawSong = songName.trim();
+    final rawArtist = artistName.trim();
+    if (rawSong.isEmpty || rawSong == 'No media playing') {
       return LyricsData.empty();
     }
 
-    final cacheKey = CacheService.makeKey(songName, artistName);
+    final cacheKey = CacheService.makeKey(rawSong, rawArtist);
     final cachedTtml = _lyricsCache[cacheKey] ??
         await CacheService.readLyrics(cacheKey);
     if (cachedTtml != null && cachedTtml.isNotEmpty) {
-      _lyricsCache[cacheKey] = cachedTtml;
+      _putInMemoryCache(cacheKey, cachedTtml);
       final cachedData = await _parseTtml(cachedTtml);
       if (!cachedData.isEmpty) {
         return cachedData;
       }
     }
 
-    // Build a short, focused list of queries.
-    // The API handles fuzzy matching, scoring, and multi-storefront
-    // search internally — so we just send a few well-cleaned variants.
-    final cleanedSong = _cleanMetadata(songName);
-    final cleanedArtist = _cleanMetadata(artistName);
+    final cleanedSong = _cleanMetadata(rawSong);
+    final cleanedArtist = _cleanMetadata(rawArtist);
     final strippedSong = _stripDecorations(cleanedSong);
     final primaryArt = _primaryArtist(_stripDecorations(cleanedArtist));
     final foldedSong = _asciiFold(strippedSong);
@@ -54,96 +60,153 @@ class LyricsService {
     final queries = <_LyricsQuery>[];
     final seen = <String>{};
 
+    // API requires both song_name and artist_name to have length >= 1.
     void addQuery(String s, String a) {
-      if (s.isEmpty) return;
-      final key = '${s.toLowerCase()}|${a.toLowerCase()}';
-      if (seen.add(key)) queries.add(_LyricsQuery(s, a));
+      final ts = s.trim();
+      final ta = a.trim();
+      if (ts.isEmpty || ta.isEmpty) return;
+      final key = '${ts.toLowerCase()}|${ta.toLowerCase()}';
+      if (seen.add(key)) queries.add(_LyricsQuery(ts, ta));
     }
 
-    // 0. Exact raw metadata (highest chance of perfect match if it's correct)
-    addQuery(songName, artistName);
-    // 0b. Plenty of players — browsers especially — only fill the title field,
-    // packing "Artist - Title" into it and leaving the artist empty. Query 0
-    // above then asks for a song whose *name* contains the artist, and the
-    // stripped variant below would ask for a song named after the artist.
-    // Split the packed form out as its own attempt.
+    // Players like browsers sometimes leave artist empty and pack "Artist - Title".
     if (cleanedArtist.isEmpty) {
       final sep = cleanedSong.indexOf(' - ');
       if (sep > 0 && sep + 3 < cleanedSong.length) {
         final packedArtist = cleanedSong.substring(0, sep).trim();
         final packedSong = cleanedSong.substring(sep + 3).trim();
-        if (packedArtist.isNotEmpty && packedSong.isNotEmpty) {
-          addQuery(packedSong, packedArtist);
-        }
+        addQuery(packedSong, packedArtist);
       }
+    } else {
+      // 0. Exact raw metadata (highest chance of exact hit + FB cache match).
+      addQuery(rawSong, rawArtist);
+      // 1. Cleaned / stripped + primary artist fallback if metadata had noise.
+      addQuery(strippedSong, primaryArt);
+      // 2. Stylized title overrides when relevant.
+      for (final stylized in _stylizedTitleVariants(strippedSong)) {
+        addQuery(stylized, primaryArt);
+      }
+      // 3. ASCII-folded fallback if accents/diacritics differ.
+      addQuery(foldedSong, foldedArtist);
     }
-    // 1. Cleaned metadata (preserves unicode like Señorita)
-    addQuery(cleanedSong, cleanedArtist);
-    // 2. Stripped decorations + primary artist only
-    addQuery(strippedSong, primaryArt);
-    // 3. Stylized variants (Señorita, Where Are Ü Now)
-    for (final stylized in _stylizedTitleVariants(strippedSong)) {
-      addQuery(stylized, cleanedArtist);
-      addQuery(stylized, primaryArt);
-    }
-    // 4. ASCII-folded (last resort for tricky unicode)
-    addQuery(foldedSong, foldedArtist);
+
+    if (queries.isEmpty) return LyricsData.empty();
+
+    final trimmedAlbum = albumName?.trim();
+    final validAlbum =
+        (trimmedAlbum != null && trimmedAlbum.isNotEmpty) ? trimmedAlbum : null;
+    final validDurationMs =
+        (durationMs != null && durationMs >= 1000 && durationMs <= 36000000)
+            ? durationMs
+            : null;
+    final trimmedIsrc = isrc?.trim();
+    final validIsrc =
+        (trimmedIsrc != null && trimmedIsrc.isNotEmpty) ? trimmedIsrc : null;
 
     var attempt = 0;
     for (final query in queries) {
       _logAttempt(++attempt, query, 'focused');
-      final ttml = await _fetchTtmlForQuery(query);
+      final result = await _fetchTtmlForQuery(
+        query,
+        albumName: validAlbum,
+        durationMs: validDurationMs,
+        isrc: validIsrc,
+      );
+      final ttml = result.ttml;
       final data = ttml == null ? LyricsData.empty() : await _parseTtml(ttml);
       if (!data.isEmpty) {
         _logHit(query);
-        _lyricsCache[cacheKey] = ttml!;
-        await CacheService.writeLyrics(cacheKey, ttml, title: songName, artist: artistName);
+        _putInMemoryCache(cacheKey, ttml!);
+        await CacheService.writeLyrics(
+          cacheKey,
+          ttml,
+          title: rawSong,
+          artist: rawArtist,
+        );
         return data;
+      }
+      if (result.abortRetries) {
+        break;
       }
     }
 
     if (kDebugMode) {
       debugPrint(
-        'LyricsService: no lyrics after $attempt attempts for "$songName" by "$artistName"',
+        'LyricsService: no lyrics after $attempt attempts for "$rawSong" by "$rawArtist"',
       );
     }
     return LyricsData.empty();
   }
 
-  Future<String?> _fetchTtmlForQuery(_LyricsQuery query) async {
+  void _putInMemoryCache(String key, String ttml) {
+    if (_lyricsCache.length >= _maxMemoryCacheEntries &&
+        !_lyricsCache.containsKey(key)) {
+      _lyricsCache.remove(_lyricsCache.keys.first);
+    }
+    _lyricsCache[key] = ttml;
+  }
+
+  Future<({String? ttml, bool abortRetries})> _fetchTtmlForQuery(
+    _LyricsQuery query, {
+    String? albumName,
+    int? durationMs,
+    String? isrc,
+  }) async {
     try {
-      final bodyBytes = utf8.encode(jsonEncode({
+      final payload = <String, dynamic>{
         'song_name': query.songName,
         'artist_name': query.artistName,
         'storefront': 'us',
-      }));
+        'include_fallback_sources': true,
+        'album_name': ?albumName,
+        'duration_ms': ?durationMs,
+        'isrc': ?isrc,
+      };
+      final bodyBytes = utf8.encode(jsonEncode(payload));
 
-      final request = await _client.postUrl(Uri.parse(_apiUrl));
+      final request =
+          await _client.postUrl(Uri.parse(_apiUrl)).timeout(_requestTimeout);
       request.headers.set('Content-Type', 'application/json');
+      request.headers.set('Accept', 'application/json');
       request.headers.contentLength = bodyBytes.length;
       request.add(bodyBytes);
 
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
-      if (response.statusCode != 200) return null;
+      final response = await request.close().timeout(_requestTimeout);
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_requestTimeout);
+
+      if (response.statusCode == 400 ||
+          response.statusCode == 422 ||
+          response.statusCode >= 500) {
+        if (kDebugMode) {
+          debugPrint('LyricsService HTTP ${response.statusCode}: $body');
+        }
+        return (ttml: null, abortRetries: true);
+      }
+      if (response.statusCode != 200) {
+        return (ttml: null, abortRetries: false);
+      }
 
       final json = jsonDecode(body) as Map<String, dynamic>;
       final lyricsJson = json['lyrics'] as Map<String, dynamic>?;
-      if (lyricsJson == null) return null;
+      if (lyricsJson == null) return (ttml: null, abortRetries: false);
 
       final data = lyricsJson['data'] as List<dynamic>?;
-      if (data == null || data.isEmpty) return null;
+      if (data == null || data.isEmpty) return (ttml: null, abortRetries: false);
 
       final firstResult = data[0] as Map<String, dynamic>;
       final attributes = firstResult['attributes'] as Map<String, dynamic>?;
       final ttml = attributes?['ttmlLocalizations'] as String?;
-      if (ttml == null || ttml.isEmpty) return null;
+      if (ttml == null || ttml.isEmpty) return (ttml: null, abortRetries: false);
 
-      return ttml;
+      return (ttml: ttml, abortRetries: false);
     } catch (e) {
-      // ignore: avoid_print
-      print('LyricsService.fetchLyrics error: $e');
-      return null;
+      if (kDebugMode) {
+        debugPrint('LyricsService.fetchLyrics error: $e');
+      }
+      return (ttml: null, abortRetries: false);
     }
   }
 

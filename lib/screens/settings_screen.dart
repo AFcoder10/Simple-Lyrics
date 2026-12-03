@@ -1,14 +1,16 @@
-import 'package:simple_lyrics/core/font_fallbacks.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+
+import '../core/font_fallbacks.dart';
 import '../core/settings_route.dart';
 import '../services/media_session_service.dart';
-import 'settings_appearance.dart';
-import 'settings_lyrics.dart';
-import 'settings_immersive.dart';
-import 'settings_haptics.dart';
-import 'settings_storage.dart';
 import '../services/update_service.dart';
+import '../widgets/settings_ui.dart';
+import 'settings_appearance.dart';
+import 'settings_haptics.dart';
+import 'settings_immersive.dart';
+import 'settings_lyrics.dart';
+import 'settings_storage.dart';
 
 class SettingsScreen extends StatefulWidget {
   final MediaSessionService service;
@@ -24,216 +26,114 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final Future<PackageInfo> _packageInfoFuture = PackageInfo.fromPlatform();
 
   Future<void> _checkForUpdate() async {
-    setState(() {
-      _isCheckingForUpdate = true;
-    });
-
+    setState(() => _isCheckingForUpdate = true);
     await UpdateService.checkAndShowUpdate(context, silent: false);
-
     if (mounted) {
-      setState(() {
-        _isCheckingForUpdate = false;
-      });
+      setState(() => _isCheckingForUpdate = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0A),
-      body: CustomScrollView(
-        slivers: [
-          SliverAppBar(
-            backgroundColor: const Color(0xFF0A0A0A),
-            floating: true,
-            pinned: true,
-            elevation: 0,
-            automaticallyImplyLeading: false,
-            title: const Text(
-              'Settings',
-              style: TextStyle(
-                fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks,
-                fontSize: 22,
-                fontWeight: FontWeight(1000),
-                color: Colors.white,
+    return SettingsScaffold(
+      title: 'Settings',
+      useCloseButton: true,
+      children: [
+        const SettingsSectionHeader('Experience'),
+        SettingsGroup(
+          children: [
+            SettingsRow(
+              title: 'Appearance',
+              subtitle: 'Background atmosphere and visuals',
+              icon: Icons.palette_rounded,
+              iconColor: const Color(0xFFAB7DF8),
+              trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white24),
+              onTap: () => Navigator.of(context)
+                  .push(buildSettingsRoute(const AppearanceSettingsScreen())),
+            ),
+            SettingsRow(
+              title: 'Lyrics',
+              subtitle: 'Font size, timing offset, and romanization',
+              icon: Icons.library_music_rounded,
+              iconColor: const Color(0xFFFF5E7E),
+              trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white24),
+              onTap: () => Navigator.of(context)
+                  .push(buildSettingsRoute(const LyricsSettingsScreen())),
+            ),
+            SettingsRow(
+              title: 'Immersive Effects',
+              subtitle: '3D parallax and motion response',
+              icon: Icons.blur_on_rounded,
+              iconColor: const Color(0xFF4CC9F0),
+              trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white24),
+              onTap: () => Navigator.of(context)
+                  .push(buildSettingsRoute(const ImmersiveEffectsSettingsScreen())),
+            ),
+            SettingsRow(
+              title: 'Haptics',
+              subtitle: 'Intensity and word-level vibrations',
+              icon: Icons.vibration_rounded,
+              iconColor: const Color(0xFFFFB74D),
+              trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white24),
+              onTap: () => Navigator.of(context)
+                  .push(buildSettingsRoute(const HapticSettingsScreen())),
+            ),
+          ],
+        ),
+        const SettingsSectionHeader('System'),
+        SettingsGroup(
+          children: [
+            SettingsRow(
+              title: 'Storage & Cache',
+              subtitle: 'Manage saved lyrics and artwork',
+              icon: Icons.storage_rounded,
+              iconColor: const Color(0xFF2EC4B6),
+              trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white24),
+              onTap: () => Navigator.of(context).push(
+                buildSettingsRoute(
+                  StorageCacheSettingsScreen(service: widget.service),
+                ),
               ),
             ),
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.close_rounded, color: Colors.white70),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-              const SizedBox(width: 8),
-            ],
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                _buildMenuTile(
-                  context,
-                  title: 'Appearance',
-                  subtitle: 'Background style and visuals',
-                  icon: Icons.palette_rounded,
-                  page: const AppearanceSettingsScreen(),
-                ),
-                _buildMenuTile(
-                  context,
-                  title: 'Lyrics',
-                  subtitle: 'Font size, timing offset, and romanization',
-                  icon: Icons.library_music_rounded,
-                  page: const LyricsSettingsScreen(),
-                ),
-                _buildMenuTile(
-                  context,
-                  title: 'Immersive Effects',
-                  subtitle: '3D Parallax and motion effects',
-                  icon: Icons.blur_on_rounded,
-                  page: const ImmersiveEffectsSettingsScreen(),
-                ),
-                _buildMenuTile(
-                  context,
-                  title: 'Haptics',
-                  subtitle: 'Intensity, word-level vibrations',
-                  icon: Icons.vibration_rounded,
-                  page: const HapticSettingsScreen(),
-                ),
-                _buildMenuTile(
-                  context,
-                  title: 'Storage & Cache',
-                  subtitle: 'Manage saved lyrics and artwork',
-                  icon: Icons.storage_rounded,
-                  page: StorageCacheSettingsScreen(service: widget.service),
-                ),
-                _buildActionTile(
-                  context,
-                  title: 'Check for Updates',
-                  subtitle: 'Download the latest features and fixes',
-                  icon: Icons.system_update_rounded,
-                  onTap: _isCheckingForUpdate ? null : _checkForUpdate,
-                  trailing: _isCheckingForUpdate
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(Colors.white54),
-                          ),
-                        )
-                      : const Icon(Icons.refresh_rounded, color: Colors.white24),
-                ),
-                const SizedBox(height: 40),
-                Center(
-                  child: FutureBuilder<PackageInfo>(
-                    future: _packageInfoFuture,
-                    builder: (context, snapshot) {
-                      final version = snapshot.hasData ? snapshot.data!.version : '...';
-                      return Text(
-                        'Simple Lyrics v$version',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          fontSize: 12,
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ]),
+            SettingsRow(
+              title: 'Check for Updates',
+              subtitle: 'Download the latest features and fixes',
+              icon: Icons.system_update_rounded,
+              iconColor: kSettingsAccent,
+              onTap: _isCheckingForUpdate ? null : _checkForUpdate,
+              trailing: _isCheckingForUpdate
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white54),
+                      ),
+                    )
+                  : const Icon(Icons.refresh_rounded, color: Colors.white24),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMenuTile(
-    BuildContext context, {
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Widget page,
-  }) {
-    return _buildTileCard(
-      title: title,
-      subtitle: subtitle,
-      icon: icon,
-      onTap: () => Navigator.of(context).push(buildSettingsRoute(page)),
-      trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white24),
-    );
-  }
-
-  Widget _buildActionTile(
-    BuildContext context, {
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required VoidCallback? onTap,
-    Widget? trailing,
-  }) {
-    return _buildTileCard(
-      title: title,
-      subtitle: subtitle,
-      icon: icon,
-      onTap: onTap,
-      trailing: trailing,
-    );
-  }
-
-  Widget _buildTileCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required VoidCallback? onTap,
-    Widget? trailing,
-  }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListTile(
-            onTap: onTap,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            leading: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: Colors.white70, size: 24),
-            ),
-            title: Text(
-              title,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 17,
-                fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks,
-                fontWeight: FontWeight(1000),
-              ),
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                subtitle,
+          ],
+        ),
+        const SizedBox(height: 18),
+        Center(
+          child: FutureBuilder<PackageInfo>(
+            future: _packageInfoFuture,
+            builder: (context, snapshot) {
+              final version = snapshot.hasData ? snapshot.data!.version : '…';
+              return Text(
+                'Simple Lyrics v$version',
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.5),
-                  fontSize: 14,
-                  fontFamily: 'Display', fontFamilyFallback: kGlobalFontFallbacks,
-                  fontWeight: FontWeight.w400,
+                  fontFamily: 'Display',
+                  fontFamilyFallback: kGlobalFontFallbacks,
+                  color: Colors.white.withValues(alpha: 0.25),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
                 ),
-              ),
-            ),
-            trailing: trailing,
+              );
+            },
           ),
         ),
-      ),
+      ],
     );
   }
 }
-

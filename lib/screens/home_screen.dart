@@ -11,6 +11,7 @@ import '../services/artwork_service.dart';
 import '../services/playback_clock.dart';
 import '../services/update_service.dart';
 import '../widgets/now_playing_header.dart';
+import '../widgets/animated_artwork_player.dart';
 import '../widgets/lyrics_fade_mask.dart';
 import '../widgets/lyrics_view.dart';
 import '../widgets/playback_controls.dart';
@@ -109,6 +110,8 @@ class _HomeScreenState extends State<HomeScreen>
       }
     };
     widget.service.advancingRequested.addListener(_advancingRequestedListener!);
+    SettingsService().animatedArtworkEnabled.addListener(_syncPreloadedTallArtwork);
+    SettingsService().performanceModeEnabled.addListener(_syncPreloadedTallArtwork);
     _startHideTimer();
     // Silently check for updates on launch after first frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -120,8 +123,13 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      AnimatedArtworkPlayer.setPreloadedTallUrl(null);
+      return;
+    }
     if (state != AppLifecycleState.resumed) return;
 
+    _syncPreloadedTallArtwork();
     widget.service.refreshState();
 
     if (_mediaState.isEmpty) return;
@@ -129,7 +137,13 @@ class _HomeScreenState extends State<HomeScreen>
     final songKey = '${_mediaState.title}|${_mediaState.artist}';
 
     if (_mediaState.albumArtBytes == null && _artworkFetchInFlightKey == null) {
-      _fetchArtwork(_mediaState.title, _mediaState.artist, _mediaState.album, songKey);
+      _fetchArtwork(
+        _mediaState.title,
+        _mediaState.artist,
+        _mediaState.album,
+        _mediaState.duration.inMilliseconds,
+        songKey,
+      );
     }
 
     final lyricsMissing = _lyricsData == null || _lyricsData!.isEmpty;
@@ -142,7 +156,13 @@ class _HomeScreenState extends State<HomeScreen>
         _lastLyricsAttemptKey = songKey;
         _lastLyricsAttemptAt = DateTime.now();
       });
-      _fetchLyrics(_mediaState.title, _mediaState.artist, songKey);
+      _fetchLyrics(
+        _mediaState.title,
+        _mediaState.artist,
+        _mediaState.album,
+        _mediaState.duration.inMilliseconds,
+        songKey,
+      );
     }
   }
 
@@ -247,6 +267,7 @@ class _HomeScreenState extends State<HomeScreen>
       _mediaState = displayState;
     });
 
+    _syncPreloadedTallArtwork();
     _updateFetches();
   }
 
@@ -284,10 +305,22 @@ class _HomeScreenState extends State<HomeScreen>
         _lastLyricsAttemptKey = songKey;
         _lastLyricsAttemptAt = now;
       });
-      _fetchLyrics(state.title, state.artist, songKey);
+      _fetchLyrics(
+        state.title,
+        state.artist,
+        state.album,
+        state.duration.inMilliseconds,
+        songKey,
+      );
     }
     if (shouldFetchArtwork) {
-      _fetchArtwork(state.title, state.artist, state.album, songKey);
+      _fetchArtwork(
+        state.title,
+        state.artist,
+        state.album,
+        state.duration.inMilliseconds,
+        songKey,
+      );
     }
   }
 
@@ -318,11 +351,18 @@ class _HomeScreenState extends State<HomeScreen>
 
 
   Future<void> _fetchLyrics(
-      String title, String artist, String songKey) async {
+    String title,
+    String artist,
+    String? album,
+    int durationMs,
+    String songKey,
+  ) async {
     try {
       final data = await _lyricsService.fetchLyrics(
         songName: title,
         artistName: artist,
+        albumName: album,
+        durationMs: durationMs,
       );
 
       final isCurrentSong = '${_mediaState.title}|${_mediaState.artist}' == songKey;
@@ -370,13 +410,19 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _fetchArtwork(
-      String title, String artist, String? album, String songKey) async {
+    String title,
+    String artist,
+    String? album,
+    int durationMs,
+    String songKey,
+  ) async {
     _artworkFetchInFlightKey = songKey;
 
     final artwork = await _artworkService.fetchArtwork(
       songName: title,
       artistName: artist,
       albumName: album,
+      durationMs: durationMs,
       onAnimatedArtworkResolved: (tallUrl, squareUrl) {
         final currentSongKey = '${_mediaState.title}|${_mediaState.artist}';
         if (mounted && currentSongKey == songKey) {
@@ -396,6 +442,7 @@ class _HomeScreenState extends State<HomeScreen>
             tallMasterUrl: tallUrl,
             squareMasterUrl: squareUrl,
           );
+          _syncPreloadedTallArtwork();
         }
       },
     );
@@ -437,10 +484,23 @@ class _HomeScreenState extends State<HomeScreen>
       tallMasterUrl: artwork.tallMasterUrl,
       squareMasterUrl: artwork.squareMasterUrl,
     );
+    _syncPreloadedTallArtwork();
+  }
+
+  void _syncPreloadedTallArtwork() {
+    final settings = SettingsService();
+    final enabled = settings.animatedArtworkEnabled.value &&
+        !settings.performanceModeEnabled.value &&
+        !_mediaState.isEmpty;
+    final url = enabled ? _mediaState.tallMasterUrl : null;
+    AnimatedArtworkPlayer.setPreloadedTallUrl(url);
   }
 
   @override
   void dispose() {
+    SettingsService().animatedArtworkEnabled.removeListener(_syncPreloadedTallArtwork);
+    SettingsService().performanceModeEnabled.removeListener(_syncPreloadedTallArtwork);
+    AnimatedArtworkPlayer.setPreloadedTallUrl(null);
     WidgetsBinding.instance.removeObserver(this);
     _hideTimer?.cancel();
     _metadataSettleTimer?.cancel();
@@ -654,72 +714,97 @@ class _HomeScreenState extends State<HomeScreen>
                                   _lyricsKey.currentState?.resetAutoScroll();
                                 },
                               ),
-                              Expanded(
-                                child: RepaintBoundary(
-                                  child: isEmptyState
-                                      ? const SizedBox.shrink()
-                                      : TweenAnimationBuilder<double>(
-                                          tween: Tween<double>(
-                                              begin: 0.0,
-                                              end: _controlsVisible ? 1.0 : 0.0),
-                                          duration: const Duration(milliseconds: 250),
-                                          curve: Curves.easeInOut,
-                                          builder: (context, value, child) {
-                                            return ShaderMask(
-                                              shaderCallback: (rect) {
-                                                // Start fading out 240px from bottom
-                                                final fadeStart =
-                                                    (rect.height - 240) / rect.height;
-                                                // Fully transparent by 190px from bottom (just above the progress bar)
-                                                final fadeEnd = 
-                                                    (rect.height - 190) / rect.height;
-                                                
-                                                final maskColor = Color.lerp(Colors.white,
-                                                        Colors.transparent, value)!;
-                                                        
-                                                return LinearGradient(
-                                                  begin: Alignment.topCenter,
-                                                  end: Alignment.bottomCenter,
-                                                  colors: [
-                                                    Colors.white,
-                                                    Colors.white,
-                                                    maskColor,
-                                                    maskColor,
-                                                  ],
-                                                  stops: [
-                                                    0.0,
-                                                    fadeStart.clamp(0.0, 1.0),
-                                                    fadeEnd.clamp(0.0, 1.0),
-                                                    1.0,
-                                                  ],
-                                                ).createShader(rect);
-                                              },
-                                              blendMode: BlendMode.dstIn,
-                                              child: child,
-                                            );
-                                          },
-                                          child: ValueListenableBuilder<bool>(
+                                Expanded(
+                                  child: RepaintBoundary(
+                                    child: isEmptyState
+                                        ? const SizedBox.shrink()
+                                        : ValueListenableBuilder<bool>(
                                             valueListenable: SettingsService().performanceModeEnabled,
-                                            builder: (context, performanceMode, _) {
-                                              return _LyricsHeaderFade(
-                                                enabled: _lyricsHeaderFadeEnabled && !performanceMode,
-                                                child: LyricsView(
-                                        key: _lyricsKey,
-                                        trackKey: '${_mediaState.title}|${_mediaState.artist}',
-                                        lyricsData: _lyricsData,
-                                        positionNotifier: _lyricsPositionNotifier,
-                                        duration: _mediaState.duration,
-                                        service: widget.service,
-                                        onLyricsInteraction: _clearLyricsOffset,
-                                        isLoading: _lyricsLoading,
-                                        errorMessage: _lyricsError,
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ), // Closes TweenAnimationBuilder
-                            ), // Closes RepaintBoundary
-                          ), // Closes Expanded
+                                            builder: (context, performanceMode, lyricsChild) {
+                                              final headerFade = _lyricsHeaderFadeEnabled && !performanceMode;
+                                              return TweenAnimationBuilder<double>(
+                                                tween: Tween<double>(
+                                                    begin: 0.0,
+                                                    end: _controlsVisible ? 1.0 : 0.0),
+                                                duration: const Duration(milliseconds: 250),
+                                                curve: Curves.easeInOut,
+                                                builder: (context, value, child) {
+                                                  if (!headerFade && value <= 0.001) {
+                                                    return child!;
+                                                  }
+                                                  return ShaderMask(
+                                                    shaderCallback: (rect) {
+                                                      // Start fading out 240px from bottom
+                                                      final fadeStart =
+                                                          ((rect.height - 240) / rect.height)
+                                                              .clamp(headerFade ? 0.12 : 0.0, 1.0);
+                                                      // Fully transparent by 190px from bottom (just above the progress bar)
+                                                      final fadeEnd =
+                                                          ((rect.height - 190) / rect.height)
+                                                              .clamp(fadeStart, 1.0);
+
+                                                      final maskColor = Color.lerp(
+                                                          Colors.white, Colors.transparent, value)!;
+
+                                                      if (headerFade) {
+                                                        return LinearGradient(
+                                                          begin: Alignment.topCenter,
+                                                          end: Alignment.bottomCenter,
+                                                          colors: [
+                                                            Colors.transparent,
+                                                            Colors.white,
+                                                            Colors.white,
+                                                            maskColor,
+                                                            maskColor,
+                                                          ],
+                                                          stops: [
+                                                            0.0,
+                                                            0.10,
+                                                            fadeStart,
+                                                            fadeEnd,
+                                                            1.0,
+                                                          ],
+                                                        ).createShader(rect);
+                                                      }
+
+                                                      return LinearGradient(
+                                                        begin: Alignment.topCenter,
+                                                        end: Alignment.bottomCenter,
+                                                        colors: [
+                                                          Colors.white,
+                                                          Colors.white,
+                                                          maskColor,
+                                                          maskColor,
+                                                        ],
+                                                        stops: [
+                                                          0.0,
+                                                          fadeStart,
+                                                          fadeEnd,
+                                                          1.0,
+                                                        ],
+                                                      ).createShader(rect);
+                                                    },
+                                                    blendMode: BlendMode.dstIn,
+                                                    child: child,
+                                                  );
+                                                },
+                                                child: lyricsChild,
+                                              );
+                                            },
+                                            child: LyricsView(
+                                              key: _lyricsKey,
+                                              trackKey: '${_mediaState.title}|${_mediaState.artist}',
+                                              lyricsData: _lyricsData,
+                                              positionNotifier: _lyricsPositionNotifier,
+                                              duration: _mediaState.duration,
+                                              service: widget.service,
+                                              onLyricsInteraction: _clearLyricsOffset,
+                                              isLoading: _lyricsLoading,
+                                              errorMessage: _lyricsError,
+                                            ),
+                                          ),
+                                  ), // Closes RepaintBoundary
+                                ), // Closes Expanded
                         ],
                       ), // Closes Column
                   PlaybackControls(
@@ -754,37 +839,5 @@ class _HomeScreenState extends State<HomeScreen>
 ),
         ),
       );
-  }
-}
-
-class _LyricsHeaderFade extends StatelessWidget {
-  final bool enabled;
-  final Widget child;
-
-  const _LyricsHeaderFade({
-    required this.enabled,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (!enabled) return child;
-
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (bounds) {
-        return const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.transparent,
-            Colors.white,
-            Colors.white,
-          ],
-          stops: [0.0, 0.10, 1.0],
-        ).createShader(bounds);
-      },
-      child: child,
-    );
   }
 }

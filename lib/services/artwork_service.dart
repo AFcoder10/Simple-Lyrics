@@ -7,10 +7,34 @@ import 'settings_service.dart';
 
 /// Service that fetches static and animated covers using decoupled API endpoints.
 class ArtworkService {
-  static const int _largeArtworkSize = 600;
-  static const int _smallArtworkSize = 600;
-  final HttpClient _client = HttpClient();
+  static const String _baseUrl = 'https://bareminimum-lyrics.vercel.app';
+  static const int _artworkSize = 600;
+  static const Duration _requestTimeout = Duration(seconds: 12);
+  static const int _maxMemoryCacheEntries = 60;
+
+  final HttpClient _client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 8);
   final Map<String, ArtworkResult?> _cache = {};
+
+  static String? _nonEmptyString(dynamic value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static int? _validDurationMs(int? durationMs) {
+    if (durationMs == null || durationMs < 1000 || durationMs > 36000000) {
+      return null;
+    }
+    return durationMs;
+  }
+
+  void _putInCache(String key, ArtworkResult? value) {
+    if (_cache.length >= _maxMemoryCacheEntries && !_cache.containsKey(key)) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = value;
+  }
 
   /// Fetches artwork and resolves motion playlists.
   ///
@@ -21,38 +45,63 @@ class ArtworkService {
     required String artistName,
     String? albumName,
     int? durationMs,
+    String? isrc,
     void Function(String tallUrl, String squareUrl)? onAnimatedArtworkResolved,
   }) async {
-    if (songName.isEmpty || songName == 'No media playing') return null;
+    var effectiveSong = songName.trim();
+    var effectiveArtist = artistName.trim();
+    if (effectiveSong.isEmpty || effectiveSong == 'No media playing') {
+      return null;
+    }
 
-    final cacheKey = '${_normalize(songName)}|${_normalize(artistName)}';
+    // Handle packed "Artist - Title" when player omits artist field.
+    if (effectiveArtist.isEmpty) {
+      final sep = effectiveSong.indexOf(' - ');
+      if (sep > 0 && sep + 3 < effectiveSong.length) {
+        effectiveArtist = effectiveSong.substring(0, sep).trim();
+        effectiveSong = effectiveSong.substring(sep + 3).trim();
+      }
+    }
+    // API requires song_name and artist_name both have min_length >= 1.
+    if (effectiveSong.isEmpty || effectiveArtist.isEmpty) return null;
+
+    final cacheKey =
+        '${_normalize(effectiveSong)}|${_normalize(effectiveArtist)}';
     if (_cache.containsKey(cacheKey)) return _cache[cacheKey];
 
-    final diskKey = CacheService.makeKey(songName, artistName);
+    final diskKey = CacheService.makeKey(effectiveSong, effectiveArtist);
     final cachedDisk = await CacheService.readArtwork(diskKey);
 
+    final validDurationMs = _validDurationMs(durationMs);
+    final hintAlbum = _nonEmptyString(albumName) ?? cachedDisk?.matchedAlbum;
+    final hintIsrc = _nonEmptyString(isrc) ?? cachedDisk?.isrc;
+    final hintDurationMs = validDurationMs ?? cachedDisk?.durationMs;
+
     // 1. Static bytes are already cached: return static cover instantly!
-    if (cachedDisk != null && (cachedDisk.largeBytes != null || cachedDisk.smallBytes != null)) {
+    if (cachedDisk != null &&
+        (cachedDisk.largeBytes != null || cachedDisk.smallBytes != null)) {
       final cachedResult = ArtworkResult(
         largeBytes: cachedDisk.largeBytes,
         smallBytes: cachedDisk.smallBytes,
         tallMasterUrl: cachedDisk.tallMasterUrl,
         squareMasterUrl: cachedDisk.squareMasterUrl,
       );
-      _cache[cacheKey] = cachedResult;
+      _putInCache(cacheKey, cachedResult);
 
       // Check if animated artwork is enabled and HLS stream URLs are not yet cached
       final animatedEnabled = SettingsService().animatedArtworkEnabled.value;
-      final needsAnimatedResolution = cachedDisk.tallMasterUrl == null || 
-                                     cachedDisk.tallMasterUrl!.isEmpty || 
-                                     cachedDisk.squareMasterUrl == null || 
-                                     cachedDisk.squareMasterUrl!.isEmpty;
+      final needsAnimatedResolution = cachedDisk.tallMasterUrl == null ||
+          cachedDisk.tallMasterUrl!.isEmpty ||
+          cachedDisk.squareMasterUrl == null ||
+          cachedDisk.squareMasterUrl!.isEmpty;
 
       if (animatedEnabled && needsAnimatedResolution) {
         _resolveAnimatedArtworkInBackground(
-          songName: songName,
-          artistName: artistName,
-          albumName: albumName,
+          songName: effectiveSong,
+          artistName: effectiveArtist,
+          albumName: hintAlbum,
+          durationMs: hintDurationMs,
+          isrc: hintIsrc,
           diskKey: diskKey,
           onResolved: onAnimatedArtworkResolved,
         );
@@ -61,76 +110,91 @@ class ArtworkService {
       return cachedResult;
     }
 
-    // 2. Static bytes are NOT cached: fetch from network
-    String? staticArtworkUrl;
-    String? tallMasterUrl;
-    String? squareMasterUrl;
-
-    if (cachedDisk != null) {
-      staticArtworkUrl = cachedDisk.staticArtworkUrl;
-      tallMasterUrl = cachedDisk.tallMasterUrl;
-      squareMasterUrl = cachedDisk.squareMasterUrl;
-    }
+    // 2. Static bytes are NOT cached: fetch from /api/v1/artwork
+    String? staticArtworkUrl = cachedDisk?.staticArtworkUrl;
+    String? preferredDownloadUrl;
+    String? matchedAlbum = hintAlbum;
+    String? matchedIsrc = hintIsrc;
+    int? resolvedDurationMs = hintDurationMs;
+    final String? tallMasterUrl = cachedDisk?.tallMasterUrl;
+    final String? squareMasterUrl = cachedDisk?.squareMasterUrl;
 
     if (staticArtworkUrl == null || staticArtworkUrl.isEmpty) {
-      try {
-        // ALWAYS fetch static artwork first and do NOT wait for animated artwork!
-        final staticJson =
-            await _fetchStaticArtworkPayload(songName, artistName, albumName);
-        if (staticJson != null) {
-          staticArtworkUrl = staticJson['static_artwork_url'] as String? ?? 
-                             staticJson['artwork_url'] as String?;
+      final staticJson = await _fetchStaticArtworkPayload(
+        effectiveSong,
+        effectiveArtist,
+        hintAlbum,
+        durationMs: hintDurationMs,
+        isrc: hintIsrc,
+      );
+      if (staticJson != null) {
+        staticArtworkUrl =
+            _nonEmptyString(staticJson['static_artwork_url']) ??
+                _nonEmptyString(staticJson['artwork_url']);
+        final sizes =
+            staticJson['static_artworks']?['sizes'] as Map<String, dynamic>?;
+        preferredDownloadUrl =
+            _nonEmptyString(staticJson['custom_size_url']) ??
+                _nonEmptyString(sizes?['600x600']);
+        matchedAlbum ??= _nonEmptyString(staticJson['matched_album']);
+        matchedIsrc ??= _nonEmptyString(staticJson['isrc']);
+        final apiDuration = staticJson['duration_ms'];
+        if (apiDuration is int) {
+          resolvedDurationMs ??= _validDurationMs(apiDuration);
         }
+      }
 
-        if (staticArtworkUrl == null || staticArtworkUrl.isEmpty) return null;
-      } catch (_) {
+      if (staticArtworkUrl == null && preferredDownloadUrl == null) {
         return null;
       }
     }
 
     try {
-      final largeArtwork = await _getArtworkAtSize(
-        staticArtworkUrl,
-        _largeArtworkSize,
-      );
-      final smallArtwork = await _getArtworkAtSize(
-        staticArtworkUrl,
-        _smallArtworkSize,
-      );
-
-      if (largeArtwork == null && smallArtwork == null) {
-        return null;
+      // Download the 600x600 cover once and reuse its bytes for both slots.
+      Uint8List? artworkBytes;
+      if (preferredDownloadUrl != null) {
+        artworkBytes = await _get(Uri.parse(preferredDownloadUrl));
+      }
+      if (artworkBytes == null && staticArtworkUrl != null) {
+        artworkBytes =
+            await _getArtworkAtSize(staticArtworkUrl, _artworkSize);
       }
 
+      if (artworkBytes == null) return null;
+
       final result = ArtworkResult(
-        largeBytes: largeArtwork ?? smallArtwork,
-        smallBytes: smallArtwork ?? largeArtwork,
+        largeBytes: artworkBytes,
+        smallBytes: artworkBytes,
         tallMasterUrl: tallMasterUrl,
         squareMasterUrl: squareMasterUrl,
       );
-      _cache[cacheKey] = result;
+      _putInCache(cacheKey, result);
       await CacheService.writeArtwork(
         diskKey,
-        largeBytes: result.largeBytes,
-        smallBytes: result.smallBytes,
-        tallMasterUrl: result.tallMasterUrl,
-        squareMasterUrl: result.squareMasterUrl,
-        staticArtworkUrl: staticArtworkUrl,
-        title: songName,
-        artist: artistName,
+        largeBytes: artworkBytes,
+        tallMasterUrl: tallMasterUrl,
+        squareMasterUrl: squareMasterUrl,
+        staticArtworkUrl: staticArtworkUrl ?? preferredDownloadUrl,
+        matchedAlbum: matchedAlbum,
+        isrc: matchedIsrc,
+        durationMs: resolvedDurationMs,
+        title: effectiveSong,
+        artist: effectiveArtist,
       );
 
       // Trigger animated artwork background fetch if not already resolved and animated is enabled
       final animatedEnabled = SettingsService().animatedArtworkEnabled.value;
-      final needsAnimatedResolution = result.tallMasterUrl == null || 
-                                     result.tallMasterUrl!.isEmpty || 
-                                     result.squareMasterUrl == null || 
-                                     result.squareMasterUrl!.isEmpty;
+      final needsAnimatedResolution = result.tallMasterUrl == null ||
+          result.tallMasterUrl!.isEmpty ||
+          result.squareMasterUrl == null ||
+          result.squareMasterUrl!.isEmpty;
       if (animatedEnabled && needsAnimatedResolution) {
         _resolveAnimatedArtworkInBackground(
-          songName: songName,
-          artistName: artistName,
-          albumName: albumName,
+          songName: effectiveSong,
+          artistName: effectiveArtist,
+          albumName: matchedAlbum,
+          durationMs: resolvedDurationMs,
+          isrc: matchedIsrc,
           diskKey: diskKey,
           onResolved: onAnimatedArtworkResolved,
         );
@@ -144,45 +208,67 @@ class ArtworkService {
 
   /// Internal helper to POST to the static /api/v1/artwork endpoint
   Future<Map<String, dynamic>?> _fetchStaticArtworkPayload(
-      String songName, String artistName, String? albumName) async {
+    String songName,
+    String artistName,
+    String? albumName, {
+    int? durationMs,
+    String? isrc,
+  }) async {
     try {
+      final validDur = _validDurationMs(durationMs);
       final bodyBytes = utf8.encode(jsonEncode({
         'song_name': songName,
         'artist_name': artistName,
         // Album is a strong disambiguator when the title and artist are not
         // unique on their own. Omitted rather than faked when unknown.
         if (albumName != null && albumName.isNotEmpty) 'album_name': albumName,
+        'duration_ms': ?validDur,
+        if (isrc != null && isrc.isNotEmpty) 'isrc': isrc,
         'storefront': 'us',
-        'width': 600,
-        'height': 600,
+        'width': _artworkSize,
+        'height': _artworkSize,
       }));
 
-      final request = await _client.postUrl(Uri.parse('https://bareminimum-lyrics.vercel.app/api/v1/artwork'));
+      final request = await _client
+          .postUrl(Uri.parse('$_baseUrl/api/v1/artwork'))
+          .timeout(_requestTimeout);
       request.headers.set('Content-Type', 'application/json');
+      request.headers.set('Accept', 'application/json');
       request.headers.contentLength = bodyBytes.length;
       request.add(bodyBytes);
 
-      final response = await request.close();
+      final response = await request.close().timeout(_requestTimeout);
       if (response.statusCode != 200) return null;
 
-      final body = await response.transform(utf8.decoder).join();
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_requestTimeout);
       return jsonDecode(body) as Map<String, dynamic>;
     } catch (_) {
       return null;
     }
   }
 
-  /// Internal helper to POST to the animated /api/v1/animated-artwork endpoint
+  /// Internal helper to POST to the animated /api/v1/animated-artwork endpoint.
+  /// Requires [albumName] (`min_length=1` in backend schema).
   Future<Map<String, dynamic>?> _fetchAnimatedArtworkPayload(
-      String songName, String artistName, String? albumName) async {
+    String songName,
+    String artistName,
+    String albumName, {
+    int? durationMs,
+    String? isrc,
+  }) async {
+    if (albumName.trim().isEmpty) return null;
+
     try {
+      final validDur = _validDurationMs(durationMs);
       final bodyBytes = utf8.encode(jsonEncode({
         'song_name': songName,
         'artist_name': artistName,
-        // Never substitute the song title for a missing album — that hands the
-        // API an actively wrong album and it will confidently pick the wrong
-        // cover. Omit the field instead so it can match on what it does have.
-        if (albumName != null && albumName.isNotEmpty) 'album_name': albumName,
+        'album_name': albumName.trim(),
+        'duration_ms': ?validDur,
+        if (isrc != null && isrc.isNotEmpty) 'isrc': isrc,
         'storefront': 'us',
         'artwork_type': 'tall',
         'quality': 720,
@@ -190,15 +276,21 @@ class ArtworkService {
         'height': 960,
       }));
 
-      final request = await _client.postUrl(Uri.parse('https://bareminimum-lyrics.vercel.app/api/v1/animated-artwork'));
+      final request = await _client
+          .postUrl(Uri.parse('$_baseUrl/api/v1/animated-artwork'))
+          .timeout(_requestTimeout);
       request.headers.set('Content-Type', 'application/json');
+      request.headers.set('Accept', 'application/json');
       request.headers.contentLength = bodyBytes.length;
       request.add(bodyBytes);
 
-      final response = await request.close();
+      final response = await request.close().timeout(_requestTimeout);
       if (response.statusCode != 200) return null;
 
-      final body = await response.transform(utf8.decoder).join();
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_requestTimeout);
       return jsonDecode(body) as Map<String, dynamic>;
     } catch (_) {
       return null;
@@ -206,29 +298,65 @@ class ArtworkService {
   }
 
   /// Resolves animated artwork HLS playlists in the background and saves links to disk cache.
-  void _resolveAnimatedArtworkInBackground({
+  Future<void> _resolveAnimatedArtworkInBackground({
     required String songName,
     required String artistName,
     String? albumName,
+    int? durationMs,
+    String? isrc,
     required String diskKey,
     void Function(String tallUrl, String squareUrl)? onResolved,
   }) async {
     try {
-      final animatedJson = await _fetchAnimatedArtworkPayload(songName, artistName, albumName);
+      var resolvedAlbum = _nonEmptyString(albumName);
+      var resolvedIsrc = _nonEmptyString(isrc);
+      var resolvedDuration = _validDurationMs(durationMs);
+
+      // /api/v1/animated-artwork requires album_name; if player omitted it,
+      // ask /api/v1/artwork for matched_album first instead of sending a 422.
+      if (resolvedAlbum == null) {
+        final staticJson = await _fetchStaticArtworkPayload(
+          songName,
+          artistName,
+          null,
+          durationMs: resolvedDuration,
+          isrc: resolvedIsrc,
+        );
+        if (staticJson != null) {
+          resolvedAlbum = _nonEmptyString(staticJson['matched_album']);
+          resolvedIsrc ??= _nonEmptyString(staticJson['isrc']);
+          final apiDuration = staticJson['duration_ms'];
+          if (apiDuration is int) {
+            resolvedDuration ??= _validDurationMs(apiDuration);
+          }
+        }
+      }
+
+      if (resolvedAlbum == null) return;
+
+      final animatedJson = await _fetchAnimatedArtworkPayload(
+        songName,
+        artistName,
+        resolvedAlbum,
+        durationMs: resolvedDuration,
+        isrc: resolvedIsrc,
+      );
       if (animatedJson == null) return;
 
-      final animArtworks = animatedJson['animated_artworks'] as Map<String, dynamic>?;
-      
-      // Look for the custom_size_url first (since we requested exact dimensions), fallback to masters
-      final tallUrl = (animatedJson['custom_size_url'] as String?) ??
-                      (animatedJson['tall_master_url'] as String?) ??
-                      (animArtworks?['tall']?['master_url'] as String?) ?? '';
-                      
-      // We also need the custom square one for the floating card. The API returns it if we ask.
-      // But we sent 'artwork_type': 'tall' in the body, so the custom_size_url is the tall one.
-      // We will just use the master URLs. The player handles ABR.
-      final squareUrl = (animatedJson['square_master_url'] as String?) ??
-                        (animArtworks?['square']?['master_url'] as String?) ?? '';
+      final animArtworks =
+          animatedJson['animated_artworks'] as Map<String, dynamic>?;
+
+      // Prefer custom_size_url (distance-matched tall stream), then tall_url / masters.
+      final tallUrl = _nonEmptyString(animatedJson['custom_size_url']) ??
+          _nonEmptyString(animatedJson['tall_url']) ??
+          _nonEmptyString(animatedJson['tall_master_url']) ??
+          _nonEmptyString(animArtworks?['tall']?['master_url']) ??
+          '';
+
+      final squareUrl = _nonEmptyString(animatedJson['square_url']) ??
+          _nonEmptyString(animatedJson['square_master_url']) ??
+          _nonEmptyString(animArtworks?['square']?['master_url']) ??
+          '';
 
       if (tallUrl.isNotEmpty || squareUrl.isNotEmpty) {
         await CacheService.writeArtworkLinks(
@@ -241,11 +369,14 @@ class ArtworkService {
         final cacheKey = '${_normalize(songName)}|${_normalize(artistName)}';
         final current = _cache[cacheKey];
         if (current != null) {
-          _cache[cacheKey] = ArtworkResult(
-            largeBytes: current.largeBytes,
-            smallBytes: current.smallBytes,
-            tallMasterUrl: tallUrl,
-            squareMasterUrl: squareUrl,
+          _putInCache(
+            cacheKey,
+            ArtworkResult(
+              largeBytes: current.largeBytes,
+              smallBytes: current.smallBytes,
+              tallMasterUrl: tallUrl,
+              squareMasterUrl: squareUrl,
+            ),
           );
         }
 
@@ -301,12 +432,12 @@ class ArtworkService {
   }
 
   Future<Uint8List?> _get(Uri uri) async {
-    final request = await _client.getUrl(uri);
-    final response = await request.close();
+    final request = await _client.getUrl(uri).timeout(_requestTimeout);
+    final response = await request.close().timeout(_requestTimeout);
     if (response.statusCode != 200) return null;
 
     final chunks = <int>[];
-    await for (final chunk in response) {
+    await for (final chunk in response.timeout(_requestTimeout)) {
       chunks.addAll(chunk);
     }
     return Uint8List.fromList(chunks);

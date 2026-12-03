@@ -120,7 +120,7 @@ class NowPlayingHeader extends StatelessWidget {
         SettingsService().isFullScreenArtworkOpen.value = true;
         await Navigator.of(context).push(
           PageRouteBuilder(
-            opaque: false,
+            opaque: !showBg,
             barrierColor: showBg ? Colors.transparent : Colors.black.withValues(alpha: 0.8),
             transitionDuration: const Duration(milliseconds: 550),
             reverseTransitionDuration: const Duration(milliseconds: 450),
@@ -148,12 +148,17 @@ class NowPlayingHeader extends StatelessWidget {
       },
       child: Hero(
         tag: 'album_art',
+        createRectTween: (begin, end) => RectTween(begin: begin, end: end),
         flightShuttleBuilder: (context, animation, direction, fromContext, toContext) {
           const shadow = BoxShadow(
             color: Color.fromARGB(64, 0, 0, 0),
             blurRadius: 16,
             offset: Offset(0, 8),
           );
+
+          final isLive = SettingsService().animatedArtworkEnabled.value &&
+              mediaState.tallMasterUrl != null &&
+              mediaState.tallMasterUrl!.isNotEmpty;
 
           final flightArt = artBytes != null && artBytes.isNotEmpty
               ? Image.memory(
@@ -174,30 +179,35 @@ class NowPlayingHeader extends StatelessWidget {
                   child: const Icon(Icons.music_note_rounded, color: Colors.white38),
                 );
 
-          return Center(
-            child: AspectRatio(
-              aspectRatio: 1.0,
-              child: RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: animation,
-                  child: flightArt,
-                  builder: (context, child) {
-                    // Lerp radius between small (8) and large (12)
-                    final radius = 8.0 + (12.0 - 8.0) * animation.value;
+          final shuttle = RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: animation,
+              child: flightArt,
+              builder: (context, child) {
+                // Lerp radius between compact (8) and expanded static card (12).
+                final radius = isLive ? 8.0 * (1.0 - animation.value) : 8.0 + (12.0 - 8.0) * animation.value;
 
-                    return Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(radius),
-                        boxShadow: const [shadow],
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: SizedBox.expand(child: child),
-                    );
-                  },
-                ),
-              ),
+                return Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(radius),
+                    boxShadow: const [shadow],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: SizedBox.expand(child: child),
+                );
+              },
             ),
           );
+
+          if (!isLive) {
+            return Center(
+              child: AspectRatio(
+                aspectRatio: 1.0,
+                child: shuttle,
+              ),
+            );
+          }
+          return shuttle;
         },
         child: Container(
           width: 68,

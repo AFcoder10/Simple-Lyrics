@@ -104,6 +104,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                             setState(() {
                               _isDownloading = true;
                             });
+                            final navigator = Navigator.of(context);
                             await UpdateService().downloadAndInstall(
                               widget.updateInfo.downloadUrl,
                               (progress) {
@@ -115,7 +116,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                               },
                             );
                             if (mounted) {
-                              Navigator.of(context).pop();
+                              navigator.pop();
                             }
                           },
                     child: Text(

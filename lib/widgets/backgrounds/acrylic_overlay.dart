@@ -71,15 +71,12 @@ class _StaticAcrylicOverlayState extends State<StaticAcrylicOverlay> {
                   ),
                 ),
               ),
-              // Texture Layer
-              if (_cachedFineGrain != null)
-                Opacity(
-                  opacity: grainOpacity,
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _TexturePainter(_cachedFineGrain!),
-                      child: Container(),
-                    ),
+              // Texture Layer (opacity folded into Paint so no extra OpacityLayer)
+              if (_cachedFineGrain != null && grainOpacity > 0.0)
+                RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _TexturePainter(_cachedFineGrain!, grainOpacity),
+                    child: const SizedBox.expand(),
                   ),
                 ),
             ],
@@ -92,14 +89,16 @@ class _StaticAcrylicOverlayState extends State<StaticAcrylicOverlay> {
 
 class _TexturePainter extends CustomPainter {
   final ui.Image textureImage;
+  final double opacity;
 
-  _TexturePainter(this.textureImage);
+  _TexturePainter(this.textureImage, this.opacity);
 
   @override
   void paint(Canvas canvas, Size size) {
     final matrix = Matrix4.identity();
 
     final paint = Paint()
+      ..color = Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0))
       ..shader = ImageShader(
         textureImage,
         TileMode.repeated,
@@ -112,5 +111,5 @@ class _TexturePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TexturePainter oldDelegate) => 
-      textureImage != oldDelegate.textureImage;
+      textureImage != oldDelegate.textureImage || opacity != oldDelegate.opacity;
 }

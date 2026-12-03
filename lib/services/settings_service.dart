@@ -30,7 +30,7 @@ class SettingsService {
   
   final ValueNotifier<BackgroundStyle> backgroundStyle = ValueNotifier<BackgroundStyle>(BackgroundStyle.spinningBlur);
   
-  final ValueNotifier<double> blurIntensity = ValueNotifier<double>(10.0);
+  final ValueNotifier<double> blurIntensity = ValueNotifier<double>(4.5);
   final ValueNotifier<double> blurAnimationSpeed = ValueNotifier<double>(1.0); // 1.0 is default (26s)
   
   final ValueNotifier<double> grainIntensity = ValueNotifier<double>(0.04);
@@ -56,7 +56,21 @@ class SettingsService {
     final styleIndex = _readInt('background_style') ?? 0;
     backgroundStyle.value = BackgroundStyle.values[styleIndex.clamp(0, BackgroundStyle.values.length - 1)];
 
-    blurIntensity.value = _readDouble('blur_intensity') ?? 10.0;
+    final savedBlur = _readDouble('blur_intensity');
+    final migratedBlur = _readBool('migrated_blur_default_v116b') ?? false;
+    if (!migratedBlur) {
+      await _prefs.setBool('migrated_blur_default_v116b', true);
+      if (savedBlur == null ||
+          (savedBlur - 10.0).abs() < 0.01 ||
+          (savedBlur - 3.0).abs() < 0.01) {
+        blurIntensity.value = 4.5;
+        await _prefs.setDouble('blur_intensity', 4.5);
+      } else {
+        blurIntensity.value = savedBlur;
+      }
+    } else {
+      blurIntensity.value = savedBlur ?? 4.5;
+    }
     blurAnimationSpeed.value = _readDouble('blur_animation_speed') ?? 1.0;
     
     grainIntensity.value = _readDouble('grain_intensity') ?? 0.04;

@@ -28,8 +28,9 @@ class SpinningBlurBackground extends StatefulWidget {
 class _SpinningBlurBackgroundState extends State<SpinningBlurBackground>
     with TickerProviderStateMixin {
   late final Ticker _spinTicker;
-  final ValueNotifier<double> _spinPhase = ValueNotifier<double>(0.0);
+  final ValueNotifier<int> _motionVersion = ValueNotifier<int>(0);
   Duration _lastSpinElapsed = Duration.zero;
+  double _accumulatedDt = 0.0;
   double _playMomentum = 1.0;
   late final AnimationController _fadeController;
 
@@ -39,29 +40,37 @@ class _SpinningBlurBackgroundState extends State<SpinningBlurBackground>
   int _artworkGeneration = 0;
   int _blurGeneration = 0;
   Timer? _blurDebounceTimer;
-  late final _MotionSeed _motion;
+  late final BackgroundDriftState _drift;
 
   @override
   void initState() {
     super.initState();
     _playMomentum = widget.isPlaying ? 1.0 : 0.14;
+    _drift = BackgroundDriftState.random();
+
     _spinTicker = createTicker((elapsed) {
       final dt = (elapsed - _lastSpinElapsed).inMicroseconds / 1e6;
       _lastSpinElapsed = elapsed;
       if (dt <= 0 || dt > 0.25) return;
 
+      _accumulatedDt += dt;
+      // Ambient blur swirls slowly; ~30fps looks identical while cutting
+      // background GPU submissions 2-4x on 60-120Hz displays.
+      if (_accumulatedDt < 0.032) return;
+      final stepDt = _accumulatedDt;
+      _accumulatedDt = 0.0;
+
       final targetMomentum = widget.isPlaying ? 1.0 : 0.14;
-      final damp = 1.0 - math.exp(-dt * 2.4);
+      final damp = 1.0 - math.exp(-stepDt * 2.4);
       _playMomentum += (targetMomentum - _playMomentum) * damp;
       if ((targetMomentum - _playMomentum).abs() < 0.002) {
         _playMomentum = targetMomentum;
       }
 
       final speed = SettingsService().blurAnimationSpeed.value.clamp(0.1, 10.0);
-      _spinPhase.value += dt * (speed / 26.0) * _playMomentum;
+      _drift.step(stepDt * speed * _playMomentum);
+      _motionVersion.value++;
     })..start();
-
-    _motion = _MotionSeed.random();
 
     _fadeController = AnimationController(
       vsync: this,
@@ -79,7 +88,7 @@ class _SpinningBlurBackgroundState extends State<SpinningBlurBackground>
     SettingsService().blurIntensity.removeListener(_onBlurIntensityChanged);
     _blurDebounceTimer?.cancel();
     _spinTicker.dispose();
-    _spinPhase.dispose();
+    _motionVersion.dispose();
     _fadeController.dispose();
     _cachedVibrantImage?.dispose();
     _currentImage?.dispose();
@@ -293,17 +302,39 @@ class _SpinningBlurBackgroundState extends State<SpinningBlurBackground>
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
-              return AnimatedBuilder(
-                animation: _fadeController,
-                builder: (context, child) {
-                  return CustomPaint(
-                    size: Size(constraints.maxWidth, constraints.maxHeight),
-                    painter: _ArtworkBackgroundPainter(
-                      animation: _spinPhase,
-                      currentImage: _currentImage,
-                      previousImage: _previousImage,
-                      crossfade: _fadeController.value,
-                      motion: _motion,
+              if (constraints.maxWidth <= 0 || constraints.maxHeight <= 0) {
+                return const SizedBox.shrink();
+              }
+              return ValueListenableBuilder<double>(
+                valueListenable: SettingsService().blurIntensity,
+                builder: (context, sigma, _) {
+                  // Because Gaussian-blurred colors have no sharp edges,
+                  // rendering at 0.30x scale (~9% of pixels) and upscaling via
+                  // hardware bilinear filtering looks identical at ~11x lower
+                  // fragment shader cost. Keep 1:1 if blur is nearly disabled.
+                  final scale = sigma >= 1.5 ? 0.30 : 1.0;
+                  final paintSize = Size(
+                    (constraints.maxWidth * scale).clamp(48.0, constraints.maxWidth),
+                    (constraints.maxHeight * scale).clamp(48.0, constraints.maxHeight),
+                  );
+                  return SizedBox.expand(
+                    child: FittedBox(
+                      fit: BoxFit.fill,
+                      child: AnimatedBuilder(
+                        animation: _fadeController,
+                        builder: (context, child) {
+                          return CustomPaint(
+                            size: paintSize,
+                            painter: _ArtworkBackgroundPainter(
+                              animation: _motionVersion,
+                              currentImage: _currentImage,
+                              previousImage: _previousImage,
+                              crossfade: _fadeController.value,
+                              drift: _drift,
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   );
                 },
@@ -319,10 +350,10 @@ class _SpinningBlurBackgroundState extends State<SpinningBlurBackground>
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    Color(0x38000000),
-                    Color(0x14000000),
-                    Color(0x14000000),
-                    Color(0x3D000000),
+                    Color(0x2E000000),
+                    Color(0x0A000000),
+                    Color(0x0A000000),
+                    Color(0x32000000),
                   ],
                   stops: [0.0, 0.28, 0.72, 1.0],
                 ),
@@ -335,41 +366,262 @@ class _SpinningBlurBackgroundState extends State<SpinningBlurBackground>
   }
 }
 
-class _MotionSeed {
-  _MotionSeed({
-    required this.xPhase,
-    required this.yPhase,
-    required this.spinPhase,
-  });
+/// Independent smooth random wander + rotation state for one background layer.
+@visibleForTesting
+class BackgroundLayerDrift {
+  final math.Random _rng;
 
-  factory _MotionSeed.random() {
-    final rng = math.Random();
-    return _MotionSeed(
-      xPhase: List<double>.generate(5, (_) => rng.nextDouble() * math.pi * 2),
-      yPhase: List<double>.generate(5, (_) => rng.nextDouble() * math.pi * 2),
-      spinPhase: List<double>.generate(3, (_) => rng.nextDouble() * math.pi * 2),
+  /// Normalized pan coordinates strictly bounded to the unit disk (`nx^2 + ny^2 <= 1`).
+  double nx;
+  double ny;
+  double _vx;
+  double _vy;
+  double _targetX;
+  double _targetY;
+  double _moveRetargetIn;
+
+  /// Current rotation angle (radians) and angular velocity (rad/s).
+  double angle;
+  double omega;
+  double _targetOmega;
+  double _spinRetargetIn;
+
+  /// Scale breathing factor strictly >= 1.0 so corners remain covered.
+  double breath;
+  double _targetBreath;
+  double _breathRetargetIn;
+
+  BackgroundLayerDrift({
+    required math.Random rng,
+    required this.nx,
+    required this.ny,
+    required double vx,
+    required double vy,
+    required double targetX,
+    required double targetY,
+    required double moveRetargetIn,
+    required this.angle,
+    required this.omega,
+    required double targetOmega,
+    required double spinRetargetIn,
+    required this.breath,
+    required double targetBreath,
+    required double breathRetargetIn,
+  })  : _rng = rng,
+        _vx = vx,
+        _vy = vy,
+        _targetX = targetX,
+        _targetY = targetY,
+        _moveRetargetIn = moveRetargetIn,
+        _targetOmega = targetOmega,
+        _spinRetargetIn = spinRetargetIn,
+        _targetBreath = targetBreath,
+        _breathRetargetIn = breathRetargetIn;
+
+  factory BackgroundLayerDrift.random(
+    math.Random rng, {
+    double minBreath = 1.0,
+    double maxBreath = 1.18,
+  }) {
+    final startAngle = rng.nextDouble() * math.pi * 2;
+    final startOmega = _pickRandomOmega(rng);
+    final startPos = _pickDiskPoint(rng, 0.7);
+    final firstTarget = _pickDiskPoint(rng, 0.94);
+    final b0 = _lerp(minBreath, maxBreath, rng.nextDouble());
+    return BackgroundLayerDrift(
+      rng: rng,
+      nx: startPos.$1,
+      ny: startPos.$2,
+      vx: 0.0,
+      vy: 0.0,
+      targetX: firstTarget.$1,
+      targetY: firstTarget.$2,
+      moveRetargetIn: 1.5 + rng.nextDouble() * 3.5,
+      angle: startAngle,
+      omega: startOmega,
+      targetOmega: _pickRandomOmega(rng),
+      spinRetargetIn: 2.5 + rng.nextDouble() * 4.5,
+      breath: b0,
+      targetBreath: _lerp(minBreath, maxBreath, rng.nextDouble()),
+      breathRetargetIn: 2.0 + rng.nextDouble() * 4.0,
     );
   }
 
-  final List<double> xPhase;
-  final List<double> yPhase;
-  final List<double> spinPhase;
+  static (double, double) _pickDiskPoint(math.Random rng, double maxRadius) {
+    final theta = rng.nextDouble() * math.pi * 2;
+    final radius = math.sqrt(rng.nextDouble()) * maxRadius;
+    return (math.cos(theta) * radius, math.sin(theta) * radius);
+  }
+
+  static double _pickRandomOmega(math.Random rng) {
+    // Independently choose CW (+) or CCW (-) rotation direction & organic speed.
+    final dir = rng.nextBool() ? 1.0 : -1.0;
+    return dir * (0.14 + rng.nextDouble() * 0.28);
+  }
+
+  static double _lerp(double a, double b, double t) => a + (b - a) * t;
+
+  void step(
+    double dt, {
+    double minBreath = 1.0,
+    double maxBreath = 1.18,
+  }) {
+    if (dt <= 0) return;
+
+    _moveRetargetIn -= dt;
+    if (_moveRetargetIn <= 0 ||
+        ((_targetX - nx) * (_targetX - nx) + (_targetY - ny) * (_targetY - ny)) <
+            0.04) {
+      final next = _pickDiskPoint(_rng, 0.94);
+      _targetX = next.$1;
+      _targetY = next.$2;
+      _moveRetargetIn = 2.6 + _rng.nextDouble() * 3.8;
+    }
+
+    _spinRetargetIn -= dt;
+    if (_spinRetargetIn <= 0) {
+      _targetOmega = _pickRandomOmega(_rng);
+      _spinRetargetIn = 3.2 + _rng.nextDouble() * 4.8;
+    }
+
+    _breathRetargetIn -= dt;
+    if (_breathRetargetIn <= 0) {
+      _targetBreath = _lerp(minBreath, maxBreath, _rng.nextDouble());
+      _breathRetargetIn = 2.8 + _rng.nextDouble() * 4.2;
+    }
+
+    // Smooth critically-damped-style steering toward random target waypoint.
+    const desiredSpeed = 0.28;
+    final dx = _targetX - nx;
+    final dy = _targetY - ny;
+    final dist = math.sqrt(dx * dx + dy * dy);
+    final desiredVx = dist > 1e-4 ? (dx / dist) * desiredSpeed : 0.0;
+    final desiredVy = dist > 1e-4 ? (dy / dist) * desiredSpeed : 0.0;
+
+    final velBlend = 1.0 - math.exp(-dt * 1.15);
+    _vx += (desiredVx - _vx) * velBlend;
+    _vy += (desiredVy - _vy) * velBlend;
+
+    nx += _vx * dt;
+    ny += _vy * dt;
+
+    // Hard geometric invariant: keep (nx, ny) strictly on the unit disk so
+    // center + offset * panBudget never exits the guaranteed cover margin.
+    final r2 = nx * nx + ny * ny;
+    if (r2 > 1.0) {
+      final r = math.sqrt(r2);
+      nx /= r;
+      ny /= r;
+      final radialDot = _vx * nx + _vy * ny;
+      if (radialDot > 0) {
+        _vx -= 1.5 * radialDot * nx;
+        _vy -= 1.5 * radialDot * ny;
+      }
+    }
+
+    final spinBlend = 1.0 - math.exp(-dt * 0.65);
+    omega += (_targetOmega - omega) * spinBlend;
+    angle = (angle + omega * dt) % (math.pi * 2);
+
+    final breathBlend = 1.0 - math.exp(-dt * 0.85);
+    breath = (breath + (_targetBreath - breath) * breathBlend)
+        .clamp(minBreath, maxBreath)
+        .toDouble();
+  }
+}
+
+/// Holds independent random wander/rotation state for each painted image layer.
+@visibleForTesting
+class BackgroundDriftState {
+  final BackgroundLayerDrift primary;
+  final BackgroundLayerDrift secondary;
+  final BackgroundLayerDrift accent;
+
+  BackgroundDriftState({
+    required this.primary,
+    required this.secondary,
+    required this.accent,
+  });
+
+  factory BackgroundDriftState.random([math.Random? rng]) {
+    final random = rng ?? math.Random();
+    return BackgroundDriftState(
+      primary: BackgroundLayerDrift.random(
+        math.Random(random.nextInt(1 << 30)),
+        minBreath: 1.0,
+        maxBreath: 1.12,
+      ),
+      secondary: BackgroundLayerDrift.random(
+        math.Random(random.nextInt(1 << 30)),
+        minBreath: 1.04,
+        maxBreath: 1.18,
+      ),
+      accent: BackgroundLayerDrift.random(
+        math.Random(random.nextInt(1 << 30)),
+        minBreath: 1.12,
+        maxBreath: 1.26,
+      ),
+    );
+  }
+
+  void step(double dt) {
+    primary.step(dt, minBreath: 1.0, maxBreath: 1.12);
+    secondary.step(dt, minBreath: 1.04, maxBreath: 1.18);
+    accent.step(dt, minBreath: 1.12, maxBreath: 1.26);
+  }
+}
+
+/// Computes the guaranteed-cover center translation, angle, and uniform scale
+/// magnitude for one background image layer so no screen corner can ever fall
+/// outside the rotated image bounds.
+@visibleForTesting
+({Offset translation, double scale, double angle}) computeBackgroundLayerPose({
+  required Size size,
+  required double imgWidth,
+  required double imgHeight,
+  required BackgroundLayerDrift layer,
+}) {
+  final minImgDim = math.min(imgWidth, imgHeight);
+  final coverRadius =
+      math.sqrt(size.width * size.width + size.height * size.height) / 2;
+  const safety = 1.10;
+  final panBudget = coverRadius * 0.24;
+  final neededRadius = coverRadius * safety + panBudget;
+  final baseScale = (neededRadius * 2) / minImgDim;
+
+  // Clamp normalized coordinates defensively in case external callers pass state.
+  var nx = layer.nx;
+  var ny = layer.ny;
+  final mag = math.sqrt(nx * nx + ny * ny);
+  if (mag > 1.0) {
+    nx /= mag;
+    ny /= mag;
+  }
+
+  return (
+    translation: Offset(
+      size.width / 2 + nx * panBudget,
+      size.height / 2 + ny * panBudget,
+    ),
+    scale: baseScale * math.max(1.0, layer.breath),
+    angle: layer.angle,
+  );
 }
 
 class _ArtworkBackgroundPainter extends CustomPainter {
-  final ValueListenable<double> animation;
+  final ValueListenable<int> animation;
   final ui.Image? currentImage;
   final ui.Image? previousImage;
   final double crossfade;
-  final _MotionSeed motion;
+  final BackgroundDriftState drift;
 
   final Paint _layerPaint = Paint()
-    ..filterQuality = FilterQuality.medium
-    ..isAntiAlias = true;
+    ..filterQuality = FilterQuality.low
+    ..isAntiAlias = false;
 
   final Paint _accentPaint = Paint()
-    ..filterQuality = FilterQuality.medium
-    ..isAntiAlias = true
+    ..filterQuality = FilterQuality.low
+    ..isAntiAlias = false
     ..blendMode = BlendMode.plus;
 
   final Paint _fallbackPaint = Paint()..color = const Color(0xFF0A0A0A);
@@ -379,15 +631,8 @@ class _ArtworkBackgroundPainter extends CustomPainter {
     required this.currentImage,
     required this.previousImage,
     required this.crossfade,
-    required this.motion,
+    required this.drift,
   }) : super(repaint: animation);
-
-  // Incommensurate frequencies so the path does not close on the 26s loop.
-  static const _fx = <double>[0.37, 0.71, 1.13, 1.87, 2.63];
-  static const _fy = <double>[0.53, 0.89, 1.31, 1.97, 2.81];
-  static const _amp = <double>[0.36, 0.24, 0.18, 0.13, 0.09];
-  static const _spinFreq = <double>[0.41, 0.79, 1.23];
-  static const _spinAmp = <double>[0.42, 0.22, 0.12];
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -414,100 +659,63 @@ class _ArtworkBackgroundPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _drawImage(Canvas canvas, Size size, ui.Image image, double opacity) {
+  void _paintLayer(
+    Canvas canvas,
+    Size size,
+    ui.Image image,
+    BackgroundLayerDrift layer,
+    Paint paint, {
+    double scaleXSign = 1.0,
+    double scaleYSign = 1.0,
+  }) {
     final imgW = image.width.toDouble();
     final imgH = image.height.toDouble();
-    final minImgDim = math.min(imgW, imgH);
+    if (size.isEmpty || imgW <= 0 || imgH <= 0) return;
 
-    // After any rotation, only the inscribed circle of the square is
-    // guaranteed to cover the screen. Cover that circle, then add pan room
-    // and a filter-safety margin so corners never flash the clear color.
-    final coverRadius =
-        math.sqrt(size.width * size.width + size.height * size.height) / 2;
-    const safety = 1.08;
-    final panBudget = coverRadius * 0.22;
-    final neededRadius = coverRadius * safety + panBudget;
-    final baseScale = (neededRadius * 2) / minImgDim;
+    final pose = computeBackgroundLayerPose(
+      size: size,
+      imgWidth: imgW,
+      imgHeight: imgH,
+      layer: layer,
+    );
 
-    final t = math.pi * 2 * animation.value;
-    var rawDx1 = 0.0;
-    var rawDy1 = 0.0;
-    var rawDx2 = 0.0;
-    var rawDy2 = 0.0;
-    for (var i = 0; i < _fx.length; i++) {
-      rawDx1 += math.sin(t * _fx[i] + motion.xPhase[i]) * _amp[i];
-      rawDy1 += math.cos(t * _fy[i] + motion.yPhase[i]) * _amp[i];
-      rawDx2 += math.cos(t * _fy[i] + motion.yPhase[i] + 1.7) * _amp[i];
-      rawDy2 += math.sin(t * _fx[i] + motion.xPhase[i] + 2.3) * _amp[i];
-    }
+    canvas.save();
+    canvas.translate(pose.translation.dx, pose.translation.dy);
+    canvas.rotate(pose.angle);
+    canvas.scale(pose.scale * scaleXSign, pose.scale * scaleYSign);
+    canvas.translate(-imgW / 2, -imgH / 2);
+    canvas.drawImage(image, Offset.zero, paint);
+    canvas.restore();
+  }
 
-    // Clamp onto the unit disk so X+Y never exceed the pan budget even when
-    // every oscillator peaks at once.
-    final mag1 = math.sqrt(rawDx1 * rawDx1 + rawDy1 * rawDy1);
-    if (mag1 > 1.0) {
-      rawDx1 /= mag1;
-      rawDy1 /= mag1;
-    }
-    final mag2 = math.sqrt(rawDx2 * rawDx2 + rawDy2 * rawDy2);
-    if (mag2 > 1.0) {
-      rawDx2 /= mag2;
-      rawDy2 /= mag2;
-    }
-
-    var angle1 = t * 0.83;
-    var angle2 = -t * 0.61 + 1.4;
-    for (var i = 0; i < _spinFreq.length; i++) {
-      angle1 += math.sin(t * _spinFreq[i] + motion.spinPhase[i]) * _spinAmp[i];
-      angle2 +=
-          math.cos(t * (_spinFreq[i] * 0.9) + motion.spinPhase[i] + 0.9) *
-              _spinAmp[i];
-    }
-
-    // Gentle scale breathing (>= 1.0 so corners remain strictly covered).
-    final breath1 = 1.0 + 0.08 * (0.5 + 0.5 * math.sin(t * 0.67 + motion.xPhase[0]));
-    final breath2 = 1.04 + 0.10 * (0.5 + 0.5 * math.cos(t * 0.53 + motion.yPhase[1]));
-    final breath3 = 1.16 + 0.10 * (0.5 + 0.5 * math.sin(t * 0.37 + motion.xPhase[2]));
-
-    final center = Offset(size.width / 2, size.height / 2);
-
-    // Base drifting layer
+  void _drawImage(Canvas canvas, Size size, ui.Image image, double opacity) {
+    // Base randomly drifting & rotating layer
     _layerPaint.color = Color.fromRGBO(255, 255, 255, opacity);
-    canvas.save();
-    canvas.translate(
-      center.dx + rawDx1 * panBudget,
-      center.dy + rawDy1 * panBudget,
-    );
-    canvas.rotate(angle1);
-    canvas.scale(baseScale * breath1, baseScale * breath1);
-    canvas.translate(-imgW / 2, -imgH / 2);
-    canvas.drawImage(image, Offset.zero, _layerPaint);
-    canvas.restore();
+    _paintLayer(canvas, size, image, drift.primary, _layerPaint);
 
-    // Counter-moving mirrored layer so color blobs morph organically
-    _layerPaint.color = Color.fromRGBO(255, 255, 255, (opacity * 0.42).clamp(0.0, 1.0));
-    canvas.save();
-    canvas.translate(
-      center.dx + rawDx2 * panBudget,
-      center.dy + rawDy2 * panBudget,
+    // Independently drifting, mirrored, & randomly rotating second layer
+    _layerPaint.color =
+        Color.fromRGBO(255, 255, 255, (opacity * 0.48).clamp(0.0, 1.0));
+    _paintLayer(
+      canvas,
+      size,
+      image,
+      drift.secondary,
+      _layerPaint,
+      scaleXSign: -1.0,
     );
-    canvas.rotate(angle2);
-    canvas.scale(-baseScale * breath2, baseScale * breath2);
-    canvas.translate(-imgW / 2, -imgH / 2);
-    canvas.drawImage(image, Offset.zero, _layerPaint);
-    canvas.restore();
 
-    // Soft additive chromatic pool floating higher behind the active lyrics
-    _accentPaint.color = Color.fromRGBO(255, 255, 255, (opacity * 0.12).clamp(0.0, 1.0));
-    canvas.save();
-    canvas.translate(
-      center.dx - rawDx2 * (panBudget * 0.7),
-      size.height * 0.38 + rawDy1 * (panBudget * 0.65),
+    // Hardware-blended chromatic accent layer (also strictly bounds-covered)
+    _accentPaint.color =
+        Color.fromRGBO(255, 255, 255, (opacity * 0.18).clamp(0.0, 1.0));
+    _paintLayer(
+      canvas,
+      size,
+      image,
+      drift.accent,
+      _accentPaint,
+      scaleYSign: -1.0,
     );
-    canvas.rotate(angle1 * 0.55 + 2.2);
-    canvas.scale(baseScale * breath3, baseScale * breath3);
-    canvas.translate(-imgW / 2, -imgH / 2);
-    canvas.drawImage(image, Offset.zero, _accentPaint);
-    canvas.restore();
   }
 
   @override
@@ -516,26 +724,37 @@ class _ArtworkBackgroundPainter extends CustomPainter {
         oldDelegate.currentImage != currentImage ||
         oldDelegate.previousImage != previousImage ||
         oldDelegate.crossfade != crossfade ||
-        oldDelegate.motion != motion;
+        oldDelegate.drift != drift;
   }
 }
 
-/// Top-level isolate worker that boosts vibrance and compresses highlights on a
-/// 128x128 RGBA image without stalling the main UI thread.
+/// Top-level isolate worker that applies adaptive smart vibrance, shadow color
+/// lift, and highlight protection on a 128x128 RGBA image without stalling UI.
 Uint8List _processVibrantRgbaBytes(Uint8List pixels) {
   final pixelCount = pixels.length ~/ 4;
 
   double totalLuma = 0.0;
+  double totalChroma = 0.0;
+  double maxChromaSeen = 0.0;
   for (int i = 0; i < pixels.length; i += 4) {
-    totalLuma += _luma(
-      pixels[i] / 255.0,
-      pixels[i + 1] / 255.0,
-      pixels[i + 2] / 255.0,
-    );
+    final r = pixels[i] / 255.0;
+    final g = pixels[i + 1] / 255.0;
+    final b = pixels[i + 2] / 255.0;
+    totalLuma += _luma(r, g, b);
+    final maxc = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    final minc = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    final c = maxc - minc;
+    totalChroma += c;
+    if (c > maxChromaSeen) maxChromaSeen = c;
   }
+
   final avgLuma = pixelCount > 0 ? totalLuma / pixelCount : 0.3;
+  final avgChroma = pixelCount > 0 ? totalChroma / pixelCount : 0.2;
   final brightFactor = _smoothstep(0.22, 0.65, avgLuma);
-  final lumaCeiling = _lerpDouble(0.60, 0.48, brightFactor);
+  final darkFactor = 1.0 - _smoothstep(0.08, 0.35, avgLuma);
+  final mutedFactor = 1.0 - _smoothstep(0.06, 0.34, avgChroma);
+  final isMonochromeCover = avgChroma < 0.032 && maxChromaSeen < 0.09;
+  final lumaCeiling = _lerpDouble(0.68, 0.55, brightFactor);
 
   for (int i = 0; i < pixels.length; i += 4) {
     final or = pixels[i] / 255.0;
@@ -547,13 +766,28 @@ Uint8List _processVibrantRgbaBytes(Uint8List pixels) {
     final minc = or < og ? (or < ob ? or : ob) : (og < ob ? og : ob);
     final chroma = maxc - minc;
 
-    final toneProtect = _smoothstep(0.04, 0.14, luma) *
-        (1.0 - _smoothstep(0.86, 0.96, luma));
-    final colorProtect = _smoothstep(0.03, 0.14, chroma);
+    if (isMonochromeCover) {
+      // Preserve clean grayscale / sepia monochrome covers without artificial tint.
+      final target = _compressHighlights(_midtoneContrast(luma, 0.22), 0.28, lumaCeiling);
+      final scale = luma > 1e-5 ? target / luma : 0.0;
+      pixels[i] = (_clamp01(or * scale) * 255).round();
+      pixels[i + 1] = (_clamp01(og * scale) * 255).round();
+      pixels[i + 2] = (_clamp01(ob * scale) * 255).round();
+      continue;
+    }
+
+    // Protect deep blacks and pure paper whites, while letting colored shadows
+    // wake up softly rather than crushing to flat dark gray.
+    final toneProtect = _smoothstep(0.015, 0.09, luma) *
+        (1.0 - _smoothstep(0.88, 0.97, luma));
+    final colorProtect = _smoothstep(0.018, 0.09, chroma);
     final protect = toneProtect * colorProtect;
 
-    final vibrance =
-        1.0 + ((1.45 + 0.35 * brightFactor) * (1.0 - chroma) * protect);
+    // Smart vibrance: muted/dark/pastel covers get up to ~3.2x boost on faint hues;
+    // already vivid neon covers get a cleaner ~1.7x polish so colors never clip.
+    final dynamicBoost = 2.0 + 0.95 * mutedFactor + 0.40 * brightFactor;
+    final baseSatLift = 0.24 + 0.22 * mutedFactor;
+    final vibrance = 1.0 + (dynamicBoost * (1.0 - chroma) + baseSatLift) * protect;
 
     var r = _clamp01(luma + (or - luma) * vibrance);
     var g = _clamp01(luma + (og - luma) * vibrance);
@@ -567,8 +801,15 @@ Uint8List _processVibrantRgbaBytes(Uint8List pixels) {
       b = _clamp01(b * scale);
     }
 
-    final contrasted = _midtoneContrast(luma, 0.28 * protect);
-    final targetLuma = _compressHighlights(contrasted, 0.26, lumaCeiling);
+    // Gentle shadow-color luminance lift on dark covers so rich blues/reds/greens glow.
+    var workingLuma = luma;
+    if (darkFactor > 0.01 && protect > 0.01) {
+      final lifted = math.pow(_clamp01(luma), 0.80).toDouble();
+      workingLuma = _lerpDouble(luma, lifted, darkFactor * protect * 0.65);
+    }
+
+    final contrasted = _midtoneContrast(workingLuma, 0.38 * protect);
+    final targetLuma = _compressHighlights(contrasted, 0.28, lumaCeiling);
     if (luma > 1e-5) {
       final scale = targetLuma / luma;
       r = _clamp01(r * scale);

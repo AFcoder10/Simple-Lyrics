@@ -46,11 +46,18 @@ class ImmersiveEffectsSettingsScreen extends StatelessWidget {
                     );
                   },
                   transitionBuilder: (child, animation) {
-                    return SizeTransition(
-                      sizeFactor: animation,
-                      axis: Axis.vertical,
-                      alignment: Alignment.topCenter,
-                      child: FadeTransition(opacity: animation, child: child),
+                    return ClipRect(
+                      child: AnimatedBuilder(
+                        animation: animation,
+                        child: FadeTransition(opacity: animation, child: child),
+                        builder: (context, inner) {
+                          return Align(
+                            alignment: Alignment.topCenter,
+                            heightFactor: animation.value.clamp(0.0, 1.0),
+                            child: inner,
+                          );
+                        },
+                      ),
                     );
                   },
                   child: enabled

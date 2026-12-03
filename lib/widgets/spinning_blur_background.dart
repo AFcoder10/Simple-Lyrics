@@ -30,7 +30,6 @@ class _SpinningBlurBackgroundState extends State<SpinningBlurBackground>
   late final Ticker _spinTicker;
   final ValueNotifier<int> _motionVersion = ValueNotifier<int>(0);
   Duration _lastSpinElapsed = Duration.zero;
-  double _accumulatedDt = 0.0;
   double _playMomentum = 1.0;
   late final AnimationController _fadeController;
 
@@ -53,22 +52,15 @@ class _SpinningBlurBackgroundState extends State<SpinningBlurBackground>
       _lastSpinElapsed = elapsed;
       if (dt <= 0 || dt > 0.25) return;
 
-      _accumulatedDt += dt;
-      // Ambient blur swirls slowly; ~30fps looks identical while cutting
-      // background GPU submissions 2-4x on 60-120Hz displays.
-      if (_accumulatedDt < 0.032) return;
-      final stepDt = _accumulatedDt;
-      _accumulatedDt = 0.0;
-
       final targetMomentum = widget.isPlaying ? 1.0 : 0.14;
-      final damp = 1.0 - math.exp(-stepDt * 2.4);
+      final damp = 1.0 - math.exp(-dt * 2.4);
       _playMomentum += (targetMomentum - _playMomentum) * damp;
       if ((targetMomentum - _playMomentum).abs() < 0.002) {
         _playMomentum = targetMomentum;
       }
 
       final speed = SettingsService().blurAnimationSpeed.value.clamp(0.1, 10.0);
-      _drift.step(stepDt * speed * _playMomentum);
+      _drift.step(dt * speed * _playMomentum);
       _motionVersion.value++;
     })..start();
 
@@ -418,6 +410,8 @@ class BackgroundLayerDrift {
         _targetBreath = targetBreath,
         _breathRetargetIn = breathRetargetIn;
 
+  static const double _desiredSpeed = 0.36;
+
   factory BackgroundLayerDrift.random(
     math.Random rng, {
     double minBreath = 1.0,
@@ -427,19 +421,24 @@ class BackgroundLayerDrift {
     final startOmega = _pickRandomOmega(rng);
     final startPos = _pickDiskPoint(rng, 0.7);
     final firstTarget = _pickDiskPoint(rng, 0.94);
+    final dx = firstTarget.$1 - startPos.$1;
+    final dy = firstTarget.$2 - startPos.$2;
+    final dist = math.sqrt(dx * dx + dy * dy);
+    final startVx = dist > 1e-4 ? (dx / dist) * _desiredSpeed : 0.0;
+    final startVy = dist > 1e-4 ? (dy / dist) * _desiredSpeed : 0.0;
     final b0 = _lerp(minBreath, maxBreath, rng.nextDouble());
     return BackgroundLayerDrift(
       rng: rng,
       nx: startPos.$1,
       ny: startPos.$2,
-      vx: 0.0,
-      vy: 0.0,
+      vx: startVx,
+      vy: startVy,
       targetX: firstTarget.$1,
       targetY: firstTarget.$2,
-      moveRetargetIn: 1.5 + rng.nextDouble() * 3.5,
+      moveRetargetIn: 1.8 + rng.nextDouble() * 3.0,
       angle: startAngle,
       omega: startOmega,
-      targetOmega: _pickRandomOmega(rng),
+      targetOmega: startOmega,
       spinRetargetIn: 2.5 + rng.nextDouble() * 4.5,
       breath: b0,
       targetBreath: _lerp(minBreath, maxBreath, rng.nextDouble()),
@@ -456,7 +455,7 @@ class BackgroundLayerDrift {
   static double _pickRandomOmega(math.Random rng) {
     // Independently choose CW (+) or CCW (-) rotation direction & organic speed.
     final dir = rng.nextBool() ? 1.0 : -1.0;
-    return dir * (0.14 + rng.nextDouble() * 0.28);
+    return dir * (0.22 + rng.nextDouble() * 0.28);
   }
 
   static double _lerp(double a, double b, double t) => a + (b - a) * t;
@@ -475,30 +474,29 @@ class BackgroundLayerDrift {
       final next = _pickDiskPoint(_rng, 0.94);
       _targetX = next.$1;
       _targetY = next.$2;
-      _moveRetargetIn = 2.6 + _rng.nextDouble() * 3.8;
+      _moveRetargetIn = 2.2 + _rng.nextDouble() * 3.4;
     }
 
     _spinRetargetIn -= dt;
     if (_spinRetargetIn <= 0) {
       _targetOmega = _pickRandomOmega(_rng);
-      _spinRetargetIn = 3.2 + _rng.nextDouble() * 4.8;
+      _spinRetargetIn = 3.0 + _rng.nextDouble() * 4.2;
     }
 
     _breathRetargetIn -= dt;
     if (_breathRetargetIn <= 0) {
       _targetBreath = _lerp(minBreath, maxBreath, _rng.nextDouble());
-      _breathRetargetIn = 2.8 + _rng.nextDouble() * 4.2;
+      _breathRetargetIn = 2.6 + _rng.nextDouble() * 3.8;
     }
 
-    // Smooth critically-damped-style steering toward random target waypoint.
-    const desiredSpeed = 0.28;
+    // Smooth steering toward random target waypoint.
     final dx = _targetX - nx;
     final dy = _targetY - ny;
     final dist = math.sqrt(dx * dx + dy * dy);
-    final desiredVx = dist > 1e-4 ? (dx / dist) * desiredSpeed : 0.0;
-    final desiredVy = dist > 1e-4 ? (dy / dist) * desiredSpeed : 0.0;
+    final desiredVx = dist > 1e-4 ? (dx / dist) * _desiredSpeed : 0.0;
+    final desiredVy = dist > 1e-4 ? (dy / dist) * _desiredSpeed : 0.0;
 
-    final velBlend = 1.0 - math.exp(-dt * 1.15);
+    final velBlend = 1.0 - math.exp(-dt * 1.65);
     _vx += (desiredVx - _vx) * velBlend;
     _vy += (desiredVy - _vy) * velBlend;
 
@@ -519,7 +517,7 @@ class BackgroundLayerDrift {
       }
     }
 
-    final spinBlend = 1.0 - math.exp(-dt * 0.65);
+    final spinBlend = 1.0 - math.exp(-dt * 1.55);
     omega += (_targetOmega - omega) * spinBlend;
     angle = (angle + omega * dt) % (math.pi * 2);
 

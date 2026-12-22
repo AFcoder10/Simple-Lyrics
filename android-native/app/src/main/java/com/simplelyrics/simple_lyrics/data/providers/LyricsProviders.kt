@@ -1,0 +1,446 @@
+package com.simplelyrics.simple_lyrics.data.providers
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.Base64
+import java.util.zip.InflaterInputStream
+import kotlin.math.abs
+
+/**
+ * Fetches lyrics from a single provider ID and converts any non-TTML format
+ * (LRC, plain, KRC, YRC, QRC, LRCX, LRCMux JSON) straight into Apple-style TTML.
+ */
+object LyricsProviders {
+
+    fun fetchTtml(providerId: String, req: ProviderLookupRequest): String? = when (providerId) {
+        "lrc_red" -> fetchLrcRed(req)
+        "lrcmux" -> fetchLrcMux(req)
+        "amll_ttml_db" -> fetchAmll(req)
+        "unison" -> fetchUnison(req)
+        "rmm_revival" -> fetchRmmRevival(req)
+        "netease" -> fetchNetEase(req)
+        "kugou" -> fetchKuGou(req)
+        "qq_music" -> fetchQqMusic(req)
+        "kuwo" -> fetchKuwo(req)
+        else -> null
+    }
+
+    // 1. lrc.red — Apple Music TTML by ISRC (fastest full-coverage source)
+    private fun fetchLrcRed(req: ProviderLookupRequest): String? {
+        val q = ProviderHttp.encode("${req.title} ${req.artist}")
+        val raw = ProviderHttp.getText("https://lrc.red/search.json?q=$q") ?: return null
+        val hits = JSONObject(raw).optJSONArray("hits") ?: return null
+
+        val matched = mutableListOf<Pair<Double, String>>()
+        for (i in 0 until hits.length()) {
+            val h = hits.optJSONObject(i) ?: continue
+            val title = h.optString("title")
+            val artist = h.optString("artist")
+            val isrc = h.optString("isrc")
+            if (isrc.isBlank()) continue
+            if (!ProviderMatch.sameTitle(title, req.title) || !ProviderMatch.sameArtist(artist, req.artist)) continue
+            val dur = h.optDouble("duration", 0.0)
+            val diff = if (req.durationSec > 0 && dur > 0.0) abs(dur - req.durationSec) else 0.0
+            if (req.durationSec > 0 && dur > 0.0 && diff > 10.0) continue
+            matched.add(diff to isrc)
+        }
+        matched.sortBy { it.first }
+
+        for ((_, isrc) in matched.take(3)) {
+            val songRaw = ProviderHttp.getText("https://lrc.red/s/$isrc.song.json") ?: continue
+            val source = JSONObject(songRaw).optString("source")
+            if (source.isNotBlank() && source.contains("<tt", ignoreCase = true)) {
+                return TtmlConverters.appleTtmlNormalize(source)
+            }
+        }
+        return null
+    }
+
+    // 2. LRCMux — Word/Line JSON aggregator (Deezer, KuGou, etc.)
+    private fun fetchLrcMux(req: ProviderLookupRequest): String? {
+        val url = buildString {
+            append("https://api.lrcmux.dev/get")
+            append("?artist=").append(ProviderHttp.encode(req.artist))
+            append("&title=").append(ProviderHttp.encode(req.title))
+            if (req.durationSec > 0) append("&duration=").append(req.durationSec)
+            append("&format=json&level=word")
+        }
+        val raw = ProviderHttp.getText(url) ?: return null
+        val root = JSONObject(raw)
+        val lines = root.optJSONArray("lines") ?: return null
+        if (lines.length() == 0) return null
+
+        var maxTime = 0.0
+        for (i in 0 until lines.length()) {
+            val l = lines.optJSONObject(i) ?: continue
+            maxTime = maxOf(maxTime, l.optDouble("start", 0.0), l.optDouble("end", 0.0))
+        }
+        val scale = if (maxTime > 1_000.0) 1_000.0 else 1.0
+
+        val wordParagraphs = mutableListOf<String>()
+        for (i in 0 until lines.length()) {
+            val l = lines.optJSONObject(i) ?: continue
+            val words = l.optJSONArray("words") ?: continue
+            if (words.length() == 0) continue
+            val spans = mutableListOf<String>()
+            var firstStart = Double.NaN
+            var lastEnd = Double.NaN
+            for (j in 0 until words.length()) {
+                val w = words.optJSONObject(j) ?: continue
+                val text = w.optString("text")
+                if (text.isEmpty() || w.isNull("start") || w.isNull("end")) continue
+                val ws = w.optDouble("start") / scale
+                val we = w.optDouble("end") / scale
+                if (firstStart.isNaN()) firstStart = ws
+                lastEnd = we
+                spans.add("""<span begin="${TtmlConverters.secDouble(ws)}" end="${TtmlConverters.secDouble(we)}">${TtmlConverters.xml(text)}</span> """)
+            }
+            if (spans.isEmpty()) continue
+            val ps = if (!l.isNull("start")) l.optDouble("start") / scale else firstStart
+            val pe = if (!l.isNull("end")) l.optDouble("end") / scale else lastEnd
+            wordParagraphs.add("""<p begin="${TtmlConverters.secDouble(ps)}" end="${TtmlConverters.secDouble(pe)}">${spans.joinToString("")}</p>""")
+        }
+        TtmlConverters.wrapWordTtml(wordParagraphs)?.let { return it }
+
+        val lineParagraphs = mutableListOf<String>()
+        for (i in 0 until lines.length()) {
+            val l = lines.optJSONObject(i) ?: continue
+            val text = l.optString("text").trim()
+            if (text.isEmpty() || l.isNull("start")) continue
+            val ps = l.optDouble("start") / scale
+            val pe = if (!l.isNull("end")) l.optDouble("end") / scale else ps + 4.0
+            lineParagraphs.add("""<p begin="${TtmlConverters.secDouble(ps)}" end="${TtmlConverters.secDouble(pe)}">${TtmlConverters.xml(text)}</p>""")
+        }
+        TtmlConverters.wrapLineTtml(lineParagraphs)?.let { return it }
+
+        val plain = buildString {
+            for (i in 0 until lines.length()) {
+                val text = lines.optJSONObject(i)?.optString("text")?.trim().orEmpty()
+                if (text.isNotEmpty()) appendLine(text)
+            }
+        }
+        return TtmlConverters.plainToTtml(plain)
+    }
+
+    // 3. AMLL TTML DB — curated community word-sync TTML
+    private fun fetchAmll(req: ProviderLookupRequest): String? {
+        val url = "https://api.amll.dev/v1/lyrics/search" +
+            "?trackName=${ProviderHttp.encode(req.title)}" +
+            "&artistName=${ProviderHttp.encode(req.artist)}"
+        val raw = ProviderHttp.getText(url) ?: return null
+        val items = JSONObject(raw).optJSONObject("data")?.optJSONArray("items") ?: return null
+        val nt = ProviderMatch.normalize(req.title)
+
+        var chosenId: String? = null
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val titles = item.optJSONArray("musicNames") ?: continue
+            val artists = item.optJSONArray("artistNames") ?: continue
+            val titleHit = (0 until titles.length()).any { ProviderMatch.normalize(titles.optString(it)) == nt }
+            val artistHit = (0 until artists.length()).any { ProviderMatch.sameArtist(artists.optString(it), req.artist) }
+            if (titleHit && artistHit) {
+                chosenId = item.opt("id")?.toString()
+                break
+            }
+        }
+        if (chosenId.isNullOrBlank()) return null
+
+        val detailRaw = ProviderHttp.getText("https://api.amll.dev/v1/lyrics/get?id=${ProviderHttp.encode(chosenId)}") ?: return null
+        val data = JSONObject(detailRaw).optJSONObject("data") ?: JSONObject(detailRaw)
+        for (key in listOf("lyrics", "ttml", "content")) {
+            val v = data.optString(key)
+            if (v.contains("<tt", ignoreCase = true)) return v
+        }
+        return null
+    }
+
+    // 4. Unison (official better-lyrics/unison API)
+    private fun fetchUnison(req: ProviderLookupRequest): String? {
+        val q = ProviderHttp.encode("${req.artist} ${req.title}")
+        val searchRaw = ProviderHttp.getText("https://unison.boidu.dev/lyrics/search?q=$q") ?: return null
+        val hits = JSONObject(searchRaw).optJSONArray("data") ?: return null
+        val nt = ProviderMatch.normalize(req.title)
+
+        var chosenId: String? = null
+        for (i in 0 until hits.length()) {
+            val hit = hits.optJSONObject(i) ?: continue
+            val t = hit.optString("song").ifBlank { hit.optString("title") }
+            val a = hit.optString("artist")
+            if (ProviderMatch.normalize(t) == nt && ProviderMatch.sameArtist(a, req.artist)) {
+                chosenId = hit.opt("id")?.toString()
+                break
+            }
+        }
+        if (chosenId.isNullOrBlank()) return null
+
+        val detailRaw = ProviderHttp.getText("https://unison.boidu.dev/lyrics/${ProviderHttp.encode(chosenId)}") ?: return null
+        val data = JSONObject(detailRaw).optJSONObject("data") ?: return null
+        val lyrics = data.optString("lyrics")
+        if (lyrics.isBlank()) return null
+        val format = data.optString("format").lowercase()
+        return when {
+            format == "ttml" || lyrics.contains("<tt", ignoreCase = true) -> lyrics
+            format == "lrc" || Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(lyrics) -> TtmlConverters.lrcToTtml(lyrics)
+            else -> TtmlConverters.plainToTtml(lyrics)
+        }
+    }
+
+    // 5. RMM Revival — spicy_lyrics / Apple Music TTML via iTunes track ID
+    private fun fetchRmmRevival(req: ProviderLookupRequest): String? {
+        val term = ProviderHttp.encode("${req.artist} ${req.title}")
+        val itunesRaw = ProviderHttp.getText("https://itunes.apple.com/search?term=$term&entity=song&limit=8") ?: return null
+        val results = JSONObject(itunesRaw).optJSONArray("results") ?: return null
+        val nt = ProviderMatch.normalize(req.title)
+
+        val candidates = mutableListOf<Pair<Int, String>>()
+        for (i in 0 until results.length()) {
+            val r = results.optJSONObject(i) ?: continue
+            if (ProviderMatch.normalize(r.optString("trackName")) != nt) continue
+            if (!ProviderMatch.sameArtist(r.optString("artistName"), req.artist)) continue
+            val tid = r.opt("trackId")?.toString() ?: continue
+            val durSec = (r.optLong("trackTimeMillis", 0L) / 1000L).toInt()
+            val diff = if (req.durationSec > 0 && durSec > 0) abs(durSec - req.durationSec) else 0
+            candidates.add(diff to tid)
+        }
+        val bestId = candidates.minByOrNull { it.first }?.second ?: return null
+        val raw = ProviderHttp.getText("https://lyrics.rmmreviv.al/lyrics?id=${ProviderHttp.encode(bestId)}") ?: return null
+        val root = JSONObject(raw)
+        val text = listOf("ttml", "content", "syncedLyrics", "lyrics")
+            .map { root.optString(it) }
+            .firstOrNull { it.isNotBlank() }
+            ?: return null
+        return when {
+            text.contains("<tt", ignoreCase = true) -> text
+            Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(text) -> TtmlConverters.lrcToTtml(text)
+            else -> TtmlConverters.plainToTtml(text)
+        }
+    }
+
+    // 6. NetEase — YRC word-sync / LRC line-sync
+    private fun fetchNetEase(req: ProviderLookupRequest): String? {
+        val headers = mapOf("Referer" to "https://music.163.com")
+        val q = ProviderHttp.encode("${req.artist} ${req.title}")
+        val searchRaw = ProviderHttp.getText(
+            "https://music.163.com/api/cloudsearch/pc?s=$q&type=1&offset=0&limit=8",
+            headers,
+        ) ?: return null
+        val songs = JSONObject(searchRaw).optJSONObject("result")?.optJSONArray("songs") ?: return null
+
+        val ids = mutableListOf<String>()
+        for (i in 0 until songs.length()) {
+            val s = songs.optJSONObject(i) ?: continue
+            val name = s.optString("name")
+            if (!ProviderMatch.sameTitle(name, req.title)) continue
+            val durSec = (s.optLong("dt", s.optLong("duration", 0L)) / 1000L).toInt()
+            if (!ProviderMatch.durationMatches(durSec, req.durationSec)) continue
+            val artistsArr = s.optJSONArray("ar") ?: s.optJSONArray("artists")
+            val artistStr = buildString {
+                if (artistsArr != null) {
+                    for (j in 0 until artistsArr.length()) {
+                        append(artistsArr.optJSONObject(j)?.optString("name").orEmpty()).append(' ')
+                    }
+                }
+            }
+            if (!ProviderMatch.sameArtist(artistStr, req.artist)) continue
+            s.opt("id")?.toString()?.let(ids::add)
+            if (ids.size >= 3) break
+        }
+
+        var lrcFallback: String? = null
+        for (id in ids) {
+            val raw = ProviderHttp.getText(
+                "https://music.163.com/api/song/lyric?os=pc&id=$id&lv=-1&kv=-1&tv=-1&yv=-1&rv=-1",
+                headers,
+            ) ?: continue
+            val root = JSONObject(raw)
+            val yrc = root.optJSONObject("yrc")?.optString("lyric").orEmpty()
+            if (yrc.isNotBlank()) {
+                TtmlConverters.yrcToTtml(yrc)?.let { return it }
+            }
+            if (lrcFallback == null) {
+                val lrc = root.optJSONObject("lrc")?.optString("lyric").orEmpty()
+                if (lrc.isNotBlank()) lrcFallback = TtmlConverters.lrcToTtml(lrc)
+            }
+        }
+        return lrcFallback
+    }
+
+    // 7. KuGou — KRC word-sync / LRC line-sync
+    private fun fetchKuGou(req: ProviderLookupRequest): String? {
+        val kw = "${req.artist} ${req.title}"
+        val searchRaw = ProviderHttp.getText(
+            "https://mobileservice.kugou.com/api/v3/search/song?format=json&keyword=${ProviderHttp.encode(kw)}&page=1&pagesize=8",
+        ) ?: return null
+        val songs = JSONObject(searchRaw).optJSONObject("data")?.optJSONArray("info") ?: return null
+
+        for (i in 0 until songs.length()) {
+            val s = songs.optJSONObject(i) ?: continue
+            if (!ProviderMatch.sameTitle(s.optString("songname"), req.title)) continue
+            val dur = s.optInt("duration", req.durationSec)
+            if (!ProviderMatch.durationMatches(dur, req.durationSec)) continue
+            val hash = s.optString("hash")
+            if (hash.isBlank()) continue
+
+            val candRaw = ProviderHttp.getText(
+                "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=${ProviderHttp.encode(kw)}&duration=${dur * 1000}&hash=$hash",
+            ) ?: continue
+            val cand = JSONObject(candRaw).optJSONArray("candidates")?.optJSONObject(0) ?: continue
+            val id = cand.optString("id")
+            val access = cand.optString("accesskey")
+            if (id.isBlank() || access.isBlank()) continue
+
+            val krcRaw = ProviderHttp.getText(
+                "https://lyrics.kugou.com/download?ver=1&client=pc&id=$id&accesskey=$access&fmt=krc&charset=utf8",
+            )
+            val krcEncoded = krcRaw?.let { JSONObject(it).optString("content") }.orEmpty()
+            if (krcEncoded.isNotBlank()) {
+                TtmlConverters.decodeKrc(krcEncoded)?.let(TtmlConverters::krcToTtml)?.let { return it }
+            }
+
+            val lrcRaw = ProviderHttp.getText(
+                "https://lyrics.kugou.com/download?ver=1&client=pc&id=$id&accesskey=$access&fmt=lrc&charset=utf8",
+            )
+            val lrcEncoded = lrcRaw?.let { JSONObject(it).optString("content") }.orEmpty()
+            if (lrcEncoded.isNotBlank()) {
+                val lrc = runCatching {
+                    String(Base64.getDecoder().decode(lrcEncoded), Charsets.UTF_8)
+                }.getOrNull()
+                if (!lrc.isNullOrBlank()) {
+                    TtmlConverters.lrcToTtml(lrc)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    // 8. QQ Music — smartbox fallback + QRC 3DES-ECB decryption -> TTML
+    private fun fetchQqMusic(req: ProviderLookupRequest): String? {
+        val headers = mapOf("Referer" to "https://y.qq.com/")
+        val q = ProviderHttp.encode("${req.artist} ${req.title}")
+        val sbRaw = ProviderHttp.getText(
+            "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=$q&format=json",
+            headers,
+        ) ?: return null
+        val items = JSONObject(sbRaw)
+            .optJSONObject("data")
+            ?.optJSONObject("song")
+            ?.optJSONArray("itemlist")
+            ?: return null
+        val mids = JSONArray()
+        val types = JSONArray()
+        for (i in 0 until items.length()) {
+            val mid = items.optJSONObject(i)?.optString("mid").orEmpty()
+            if (mid.isNotBlank()) {
+                mids.put(mid)
+                types.put(0)
+            }
+        }
+        if (mids.length() == 0) return null
+
+        val detailsBody = JSONObject()
+            .put("comm", JSONObject().put("ct", "19").put("cv", "1859").put("uin", "0"))
+            .put(
+                "req_1",
+                JSONObject()
+                    .put("module", "music.trackInfo.UniformRuleCtrl")
+                    .put("method", "CgiGetTrackInfo")
+                    .put("param", JSONObject().put("types", types).put("mids", mids)),
+            )
+            .toString()
+        val detailsRaw = ProviderHttp.postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", detailsBody, headers) ?: return null
+        val tracks = JSONObject(detailsRaw)
+            .optJSONObject("req_1")
+            ?.optJSONObject("data")
+            ?.optJSONArray("tracks")
+            ?: return null
+
+        for (i in 0 until tracks.length()) {
+            val t = tracks.optJSONObject(i) ?: continue
+            if (!ProviderMatch.sameTitle(t.optString("name"), req.title)) continue
+            if (!ProviderMatch.durationMatches(t.optInt("interval", 0), req.durationSec)) continue
+            val mid = t.optString("mid")
+            if (mid.isBlank()) continue
+
+            val qrcBody = """{"comm":{"ct":"19","cv":"1873","uin":"0"},"req":{"module":"music.musichallSong.PlayLyricInfo","method":"GetPlayLyricInfo","param":{"songMID":"$mid","qrc":1,"qrc_t":0,"trans":1,"roma":1,"crypt":1}}}"""
+            val qrcRaw = ProviderHttp.postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", qrcBody, headers)
+            val encrypted = qrcRaw?.let {
+                JSONObject(it).optJSONObject("req")?.optJSONObject("data")?.optString("lyric")
+            }.orEmpty()
+            if (encrypted.isNotBlank()) {
+                val decoded = when {
+                    encrypted.trim().startsWith("[") -> encrypted
+                    encrypted.length > 64 -> QrcCodec.decrypt(encrypted)
+                    else -> null
+                }
+                decoded?.let(QrcCodec::toTtml)?.let { return it }
+            }
+
+            val lrcRaw = ProviderHttp.getText(
+                "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=$mid&format=json&nobase64=1",
+                headers,
+            )
+            var text = lrcRaw?.let { JSONObject(it).optString("lyric") }.orEmpty()
+            if (text.isNotBlank() && !text.trim().startsWith("[")) {
+                text = runCatching { String(Base64.getDecoder().decode(text), Charsets.UTF_8) }.getOrDefault(text)
+            }
+            if (text.isNotBlank()) {
+                TtmlConverters.lrcToTtml(text)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    // 9. Kuwo — LRCX word-sync / LRC line-sync (opt-in, off by default)
+    private fun fetchKuwo(req: ProviderLookupRequest): String? {
+        val headers = mapOf("Referer" to "https://www.kuwo.cn/")
+        val url = "https://search.kuwo.cn/r.s" +
+            "?all=${ProviderHttp.encode("${req.artist} ${req.title}")}" +
+            "&ft=music&client=kt&cluster=0&pn=0&rn=8&rformat=json&encoding=utf8" +
+            "&vipver=1&strategy=2012&mobi=1&issubtitle=1&show_copyright_off=1"
+        val raw = ProviderHttp.getText(url, headers) ?: return null
+        val jsonText = raw.replace("'", "\"")
+        val abslist = runCatching { JSONObject(jsonText).optJSONArray("abslist") }.getOrNull() ?: return null
+
+        var fallback: String? = null
+        var tries = 0
+        for (i in 0 until abslist.length()) {
+            if (tries >= 3) break
+            val item = abslist.optJSONObject(i) ?: continue
+            val name = item.optString("SONGNAME").ifBlank { item.optString("NAME") }.replace("&nbsp;", " ")
+            val dur = item.optString("DURATION").toIntOrNull() ?: 0
+            val rawRid = item.optString("MUSICRID").ifBlank { item.optString("DC_TARGETID") }
+            if (rawRid.isBlank()) continue
+            if (!ProviderMatch.sameTitle(name, req.title) || !ProviderMatch.durationMatches(dur, req.durationSec)) continue
+            tries++
+
+            val rid = if (rawRid.startsWith("MUSIC_")) rawRid else "MUSIC_$rawRid"
+            val params = "user=12345,web,web,web&requester=localhost&req=1&rid=$rid&lrcx=1".toByteArray(Charsets.US_ASCII)
+            val query = Base64.getEncoder().encodeToString(TtmlConverters.kuwoXor(params))
+            val bytes = ProviderHttp.getBytes("https://newlyric.kuwo.cn/newlyric.lrc?$query", headers) ?: continue
+            val split = findCrlfCrlf(bytes)
+            if (split < 0) continue
+            val header = String(bytes, 0, split, Charsets.US_ASCII)
+            if (!header.startsWith("tp=content")) continue
+
+            val inflated = runCatching {
+                InflaterInputStream(ByteArrayInputStream(bytes.copyOfRange(split + 4, bytes.size))).use { it.readBytes() }
+            }.getOrNull() ?: continue
+            val decoded = runCatching { TtmlConverters.decodeKuwoText(inflated) }.getOrNull() ?: continue
+            TtmlConverters.kuwoLrcxToKrc(decoded)?.let(TtmlConverters::krcToTtml)?.let { return it }
+            if (fallback == null) fallback = TtmlConverters.lrcToTtml(decoded)
+        }
+        return fallback
+    }
+
+    private fun findCrlfCrlf(bytes: ByteArray): Int {
+        for (i in 0..bytes.size - 4) {
+            if (bytes[i] == '\r'.code.toByte() &&
+                bytes[i + 1] == '\n'.code.toByte() &&
+                bytes[i + 2] == '\r'.code.toByte() &&
+                bytes[i + 3] == '\n'.code.toByte()
+            ) return i
+        }
+        return -1
+    }
+}

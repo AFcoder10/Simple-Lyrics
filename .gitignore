@@ -43,5 +43,22 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/build/
 changes.md
 com.simplelyrics.simple_lyrics.yml
+
+# Android native / Gradle artifacts
+.gradle/
+.kotlin/
+local.properties
+/android-native/.gradle/
+/android-native/build/
+/android-native/app/build/
+/android-native/local.properties
+/android-native/.idea/
+/android-native/.kotlin/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.hprof

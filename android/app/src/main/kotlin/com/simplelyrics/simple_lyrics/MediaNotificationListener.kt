@@ -4,16 +4,20 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import android.view.KeyEvent
 import java.io.ByteArrayOutputStream
 
 /**
@@ -39,6 +43,8 @@ class MediaNotificationListener : NotificationListenerService() {
 
     private var mediaSessionManager: MediaSessionManager? = null
     private var activeController: MediaController? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var transportOpToken = 0L
     private var cachedArtBitmap: Bitmap? = null
     private var cachedArtBytes: ByteArray? = null
     private var lastSentArtKey: String? = null
@@ -113,6 +119,7 @@ class MediaNotificationListener : NotificationListenerService() {
             lastReportedState = null
             lastBroadcastPos = -1L
             broadcastState()
+            ensureActiveSessionListener()
         }
     }
 
@@ -147,6 +154,13 @@ class MediaNotificationListener : NotificationListenerService() {
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
         } catch (_: Exception) {
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                requestRebind(ComponentName(this, this::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "requestRebind failed", e)
+            }
+        }
     }
 
     private fun ensureActiveSessionListener() {
@@ -170,7 +184,9 @@ class MediaNotificationListener : NotificationListenerService() {
         super.onDestroy()
         instance = null
         listenerRegistered = false
+        mainHandler.removeCallbacksAndMessages(null)
         activeController?.unregisterCallback(sessionCallback)
+        activeController = null
         try {
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
         } catch (e: Exception) {
@@ -376,24 +392,167 @@ class MediaNotificationListener : NotificationListenerService() {
 
     // ── Transport Controls ─────────────────────────────────────────
 
+    private fun ensureActiveController(): MediaController? {
+        activeController?.let { return it }
+        ensureActiveSessionListener()
+        return activeController
+    }
+
+    private fun trackKeyOf(controller: MediaController?): String {
+        val metadata = controller?.metadata
+        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: ""
+        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: ""
+        return "$title|$artist"
+    }
+
+    private fun dispatchMediaKey(controller: MediaController?, keyCode: Int) {
+        val downTime = SystemClock.uptimeMillis()
+        val down = KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0)
+        val up = KeyEvent(downTime, downTime + 20L, KeyEvent.ACTION_UP, keyCode, 0)
+
+        var handled = false
+        if (controller != null) {
+            try {
+                val downOk = controller.dispatchMediaButtonEvent(down)
+                val upOk = controller.dispatchMediaButtonEvent(up)
+                handled = downOk && upOk
+                Log.d(TAG, "dispatchMediaButtonEvent key=$keyCode handled=$handled")
+            } catch (e: Exception) {
+                Log.w(TAG, "dispatchMediaButtonEvent failed for key=$keyCode", e)
+            }
+        }
+
+        if (!handled) {
+            try {
+                val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                audioManager?.dispatchMediaKeyEvent(down)
+                audioManager?.dispatchMediaKeyEvent(up)
+                Log.d(TAG, "AudioManager.dispatchMediaKeyEvent key=$keyCode")
+            } catch (e: Exception) {
+                Log.w(TAG, "AudioManager.dispatchMediaKeyEvent failed for key=$keyCode", e)
+            }
+        }
+    }
+
+    private fun isPlaybackActive(state: PlaybackState?): Boolean {
+        return state?.state == PlaybackState.STATE_PLAYING ||
+            state?.state == PlaybackState.STATE_BUFFERING
+    }
+
     fun play() {
-        activeController?.transportControls?.play()
+        val controller = ensureActiveController()
+        if (controller == null) {
+            dispatchMediaKey(null, KeyEvent.KEYCODE_MEDIA_PLAY)
+            return
+        }
+        val token = ++transportOpToken
+        try {
+            controller.transportControls.play()
+        } catch (e: Exception) {
+            Log.w(TAG, "transportControls.play failed", e)
+        }
+        mainHandler.postDelayed({
+            if (token != transportOpToken) return@postDelayed
+            val current = ensureActiveController() ?: return@postDelayed
+            val state = current.playbackState
+            if (!isPlaybackActive(state)) {
+                Log.d(TAG, "play() had no effect on ${current.packageName}, falling back to PLAY_PAUSE key")
+                dispatchMediaKey(current, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            }
+        }, 350L)
     }
 
     fun pause() {
-        activeController?.transportControls?.pause()
+        val controller = ensureActiveController()
+        if (controller == null) {
+            dispatchMediaKey(null, KeyEvent.KEYCODE_MEDIA_PAUSE)
+            return
+        }
+        val token = ++transportOpToken
+        try {
+            controller.transportControls.pause()
+        } catch (e: Exception) {
+            Log.w(TAG, "transportControls.pause failed", e)
+        }
+        mainHandler.postDelayed({
+            if (token != transportOpToken) return@postDelayed
+            val current = ensureActiveController() ?: return@postDelayed
+            val state = current.playbackState
+            if (isPlaybackActive(state)) {
+                Log.d(TAG, "pause() had no effect on ${current.packageName}, falling back to PLAY_PAUSE key")
+                dispatchMediaKey(current, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            }
+        }, 350L)
     }
 
     fun next() {
-        activeController?.transportControls?.skipToNext()
+        val controller = ensureActiveController()
+        if (controller == null) {
+            dispatchMediaKey(null, KeyEvent.KEYCODE_MEDIA_NEXT)
+            return
+        }
+        val token = ++transportOpToken
+        val beforeTrack = trackKeyOf(controller)
+        val beforeQueueItem = controller.playbackState?.activeQueueItemId
+        val beforeUpdated = controller.playbackState?.lastPositionUpdateTime
+        try {
+            controller.transportControls.skipToNext()
+        } catch (e: Exception) {
+            Log.w(TAG, "transportControls.skipToNext failed", e)
+        }
+        mainHandler.postDelayed({
+            if (token != transportOpToken) return@postDelayed
+            val current = ensureActiveController() ?: return@postDelayed
+            val state = current.playbackState
+            val unchanged = trackKeyOf(current) == beforeTrack &&
+                state?.activeQueueItemId == beforeQueueItem &&
+                state?.lastPositionUpdateTime == beforeUpdated
+            if (unchanged) {
+                Log.d(TAG, "next() had no effect on ${current.packageName}, falling back to NEXT key")
+                dispatchMediaKey(current, KeyEvent.KEYCODE_MEDIA_NEXT)
+            }
+        }, 350L)
     }
 
     fun previous() {
-        activeController?.transportControls?.skipToPrevious()
+        val controller = ensureActiveController()
+        if (controller == null) {
+            dispatchMediaKey(null, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            return
+        }
+        val token = ++transportOpToken
+        val beforeTrack = trackKeyOf(controller)
+        val beforeQueueItem = controller.playbackState?.activeQueueItemId
+        val beforeUpdated = controller.playbackState?.lastPositionUpdateTime
+        try {
+            controller.transportControls.skipToPrevious()
+        } catch (e: Exception) {
+            Log.w(TAG, "transportControls.skipToPrevious failed", e)
+        }
+        mainHandler.postDelayed({
+            if (token != transportOpToken) return@postDelayed
+            val current = ensureActiveController() ?: return@postDelayed
+            val state = current.playbackState
+            val unchanged = trackKeyOf(current) == beforeTrack &&
+                state?.activeQueueItemId == beforeQueueItem &&
+                state?.lastPositionUpdateTime == beforeUpdated
+            if (unchanged) {
+                Log.d(TAG, "previous() had no effect on ${current.packageName}, falling back to PREVIOUS key")
+                dispatchMediaKey(current, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            }
+        }, 350L)
     }
 
     fun seekTo(positionMs: Long) {
-        activeController?.transportControls?.seekTo(positionMs)
+        try {
+            ensureActiveController()?.transportControls?.seekTo(positionMs)
+        } catch (e: Exception) {
+            Log.w(TAG, "transportControls.seekTo failed", e)
+        }
     }
 
     fun setRepeatMode(mode: Int) {

@@ -225,7 +225,7 @@ object LyricsProviders {
         val format = data.optString("format").lowercase()
         return when {
             format == "ttml" || lyrics.contains("<tt", ignoreCase = true) -> lyrics
-            format == "lrc" || Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(lyrics) -> TtmlConverters.lrcToTtml(lyrics)
+            format == "lrc" || Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(lyrics) -> TtmlConverters.lrcToTtml(lyrics, req.title, req.artist)
             else -> TtmlConverters.plainToTtml(lyrics)
         }
     }
@@ -256,7 +256,7 @@ object LyricsProviders {
             ?: return null
         return when {
             text.contains("<tt", ignoreCase = true) -> text
-            Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(text) -> TtmlConverters.lrcToTtml(text)
+            Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(text) -> TtmlConverters.lrcToTtml(text, req.title, req.artist)
             else -> TtmlConverters.plainToTtml(text)
         }
     }
@@ -304,7 +304,7 @@ object LyricsProviders {
             }
             if (lrcFallback == null) {
                 val lrc = root.optJSONObject("lrc")?.optString("lyric").orEmpty()
-                if (lrc.isNotBlank()) lrcFallback = TtmlConverters.lrcToTtml(lrc)
+                if (lrc.isNotBlank()) lrcFallback = TtmlConverters.lrcToTtml(lrc, req.title, req.artist)
             }
         }
         return lrcFallback
@@ -353,7 +353,7 @@ object LyricsProviders {
                     String(Base64.getDecoder().decode(lrcEncoded), Charsets.UTF_8)
                 }.getOrNull()
                 if (!lrc.isNullOrBlank()) {
-                    TtmlConverters.lrcToTtml(lrc)?.let { return it }
+                    TtmlConverters.lrcToTtml(lrc, req.title, req.artist)?.let { return it }
                 }
             }
         }
@@ -431,7 +431,7 @@ object LyricsProviders {
                 text = runCatching { String(Base64.getDecoder().decode(text), Charsets.UTF_8) }.getOrDefault(text)
             }
             if (text.isNotBlank()) {
-                TtmlConverters.lrcToTtml(text)?.let { return it }
+                TtmlConverters.lrcToTtml(text, req.title, req.artist)?.let { return it }
             }
         }
         return null
@@ -478,12 +478,12 @@ object LyricsProviders {
             TtmlConverters.kuwoLrcxToKrc(decoded)?.let { krc ->
                 TtmlConverters.krcToTtml(krc, req.title, req.artist)
             }?.let { return it }
-            if (fallback == null) fallback = TtmlConverters.lrcToTtml(decoded)
+            if (fallback == null) fallback = TtmlConverters.lrcToTtml(decoded, req.title, req.artist)
         }
         return fallback
     }
 
-    // 10. LRCLIB — last-resort Line LRC / Plain fallback (bottom of default list)
+    // 10. LRCLIB — last-resort Line LRC fallback (synced only; plain lyrics disallowed)
     private fun fetchLrclib(req: ProviderLookupRequest): String? {
         val headers = mapOf("User-Agent" to "Lyrq/1.0 (Android; com.lyrq.app)")
         val url = buildString {
@@ -495,13 +495,11 @@ object LyricsProviders {
         }
         val raw = ProviderHttp.getText(url, headers) ?: return null
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        val synced = root.optString("syncedLyrics")
-        if (synced.isNotBlank()) {
-            return TtmlConverters.lrcToTtml(synced)
-        }
-        val plain = root.optString("plainLyrics")
-        if (plain.isNotBlank()) {
-            return TtmlConverters.plainToTtml(plain)
+        if (!root.isNull("syncedLyrics")) {
+            val synced = root.optString("syncedLyrics")
+            if (synced.isNotBlank()) {
+                return TtmlConverters.lrcToTtml(synced, req.title, req.artist)
+            }
         }
         return null
     }

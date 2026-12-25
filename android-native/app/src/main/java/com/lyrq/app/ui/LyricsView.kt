@@ -114,6 +114,7 @@ private val AutoScrollSpring = spring<Float>(
 private const val SCROLL_LEAD_SEC = 0.30
 private const val FILL_LEAD_SEC = 0.0
 private const val UNBLUR_LEAD_SEC = 0.40
+private const val LINE_LEAD_SEC = 0.20
 private const val LOCK_ZONE_FRACTION = 0.18f
 
 private const val WAVE_STAGGER_SEC = 0.045f
@@ -651,26 +652,35 @@ private fun LyricsLineItem(
     }
 
     val bgPreActive = line.isBackground && posSeconds >= (line.startTime - 0.35) && posSeconds < line.endTime
+    val linePreActive = timingType == LyricsTimingType.LINE &&
+        posSeconds >= (line.startTime - LINE_LEAD_SEC) &&
+        posSeconds < line.endTime
+    val lineLit = timingType == LyricsTimingType.LINE && (phase == LinePhase.ACTIVE || linePreActive)
     val bgIsWordSynced = line.isBackground && timingType == LyricsTimingType.WORD && displayWords.isNotEmpty()
 
-    // Smoothly interpolated scale (bg matches normal line gentleness + pre-active timing).
+    // Smoothly interpolated scale (bg matches normal line gentleness + pre-active timing;
+    // LINE-synced lines rise smoothly and fast 0.20s early as they scroll into focus).
     val targetScale = when {
         timingType == LyricsTimingType.NONE -> 1f
+        lineLit && !line.isBackground -> 1.008f
         isFocused && !line.isBackground -> 1.008f
-        line.isBackground && (phase == LinePhase.ACTIVE || bgPreActive) -> 1f
+        line.isBackground && (phase == LinePhase.ACTIVE || bgPreActive || linePreActive) -> 1f
         line.isBackground -> 0.985f
         else -> 0.99f
     }
     val scale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = tween(900, easing = CosineEaseInOut),
+        animationSpec = tween(
+            durationMillis = if (lineLit) 240 else 900,
+            easing = CosineEaseInOut,
+        ),
         label = "line_scale",
     )
 
-    // For word-synced background lines, stay at unsungAlpha (0.34f) before/during active so
-    // unsung words NEVER flash down from 0.88f -> 0.34f when isActive flips true.
+    // For word-synced background lines, stay at unsungAlpha (0.42f) before/during active so
+    // unsung words NEVER flash down from 0.88f -> 0.42f when isActive flips true.
     val targetAlpha = when {
-        phase == LinePhase.ACTIVE || bgPreActive -> when {
+        phase == LinePhase.ACTIVE || bgPreActive || linePreActive -> when {
             bgIsWordSynced -> 0.42f
             line.isBackground -> 0.88f
             else -> 1f
@@ -689,7 +699,11 @@ private fun LyricsLineItem(
     val lineAlpha by animateFloatAsState(
         targetValue = targetAlpha,
         animationSpec = tween(
-            durationMillis = if (line.isBackground && (phase == LinePhase.ACTIVE || bgPreActive)) 320 else 900,
+            durationMillis = when {
+                lineLit -> 240
+                line.isBackground && (phase == LinePhase.ACTIVE || bgPreActive) -> 320
+                else -> 900
+            },
             easing = CosineEaseInOut,
         ),
         label = "line_alpha",
@@ -839,12 +853,22 @@ private fun LyricsLineItem(
                 }
             }
         } else if (timingType == LyricsTimingType.LINE) {
-            // Dedicated line-synced LRC renderer: smooth vertical lift + soft glow highlight
-            // for the active line (distinct from word-synced sweeps and static plain lines).
-            val lineGlowAlpha = if (isActive) 0.30f else 0f
+            // Dedicated line-synced LRC renderer: smooth, fast glow + lift + alpha starting
+            // 0.20s early as the line scrolls up into focus.
+            val lineGlowAlpha by animateFloatAsState(
+                targetValue = if (lineLit) 0.30f else 0f,
+                animationSpec = tween(
+                    durationMillis = if (lineLit) 240 else 480,
+                    easing = CosineEaseInOut,
+                ),
+                label = "lrc_line_glow",
+            )
             val lineLift by animateFloatAsState(
-                targetValue = if (isActive) -2.5f else 0f,
-                animationSpec = tween(420, easing = CosineEaseInOut),
+                targetValue = if (lineLit) -2.5f else 0f,
+                animationSpec = tween(
+                    durationMillis = if (lineLit) 240 else 480,
+                    easing = CosineEaseInOut,
+                ),
                 label = "lrc_line_lift",
             )
             Text(
@@ -855,7 +879,7 @@ private fun LyricsLineItem(
                     fontSize = effectiveSize.sp,
                     lineHeight = lineHeight.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    shadow = if (lineGlowAlpha > 0.02f) {
+                    shadow = if (lineGlowAlpha > 0.01f) {
                         Shadow(
                             color = Color.White.copy(alpha = lineGlowAlpha),
                             offset = Offset.Zero,

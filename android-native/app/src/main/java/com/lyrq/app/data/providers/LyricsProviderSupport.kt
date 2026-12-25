@@ -28,7 +28,7 @@ object LyricsProviderCatalog {
         LyricsProviderMeta("kugou", "KuGou", "Word KRC · Line LRC"),
         LyricsProviderMeta("qq_music", "QQ Music", "Word QRC · Line LRC"),
         LyricsProviderMeta("kuwo", "Kuwo", "Word LRCX · Line LRC"),
-        LyricsProviderMeta("lrclib", "LRCLIB", "Line LRC · Plain"),
+        LyricsProviderMeta("lrclib", "LRCLIB", "Line LRC"),
     )
 
     private val byId = all.associateBy { it.id }
@@ -139,9 +139,10 @@ object ProviderMatch {
  * so the existing TtmlParser + LyricsView render every provider with zero extra renderers.
  */
 object TtmlConverters {
-    private val lrcLineRegex = Regex("""^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?](.*)$""")
-    private val lrcOffsetRegex = Regex("""^\[offset:([+-]?\d+)]""", RegexOption.IGNORE_CASE)
-    private val lrcTagRegex = Regex("""\[[^\]]*]""")
+    private val lrcTimeTagRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    private val lrcOffsetRegex = Regex("""^\[\s*offset\s*:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
+    private val lrcMetaTagRegex = Regex("""^\[(?:ti|ar|al|by|au|length|re|ve|language|hash|id|kuwo|ml|ver|tool)\s*:""", RegexOption.IGNORE_CASE)
+    private val lrcTagRegex = Regex("""\[[^\]]*]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>""")
     private val renamedAttrRegex = Regex("""(?<=\s)lrc:(?=[A-Za-z]+=)""")
 
     private val krcKey = byteArrayOf(
@@ -220,36 +221,54 @@ object TtmlConverters {
             .replace("<sourceMetadata", "<iTunesMetadata")
             .replace("</sourceMetadata>", "</iTunesMetadata>")
 
-    fun lrcToTtml(lrc: String): String? {
+    fun lrcToTtml(
+        lrc: String,
+        title: String? = null,
+        artist: String? = null,
+    ): String? {
         var offsetMs = 0L
-        val entries = mutableListOf<Pair<Long, String>>()
-        for (raw in lrc.lineSequence()) {
-            val line = raw.trim()
+        val entries = mutableListOf<Pair<Long, String?>>()
+        val cleaned = lrc.removePrefix("\uFEFF")
+        for (raw in cleaned.lineSequence()) {
+            val line = raw.trim().removePrefix("\uFEFF")
+            if (line.isEmpty()) continue
             lrcOffsetRegex.find(line)?.let {
                 offsetMs = it.groupValues[1].toLongOrNull() ?: 0L
                 continue
             }
-            val match = lrcLineRegex.matchEntire(line) ?: continue
-            val min = match.groupValues[1].toLongOrNull() ?: continue
-            val s = match.groupValues[2].toLongOrNull() ?: continue
-            val fracRaw = match.groupValues[3]
-            val ms = when (fracRaw.length) {
-                0 -> 0L
-                1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
-                2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
-                else -> fracRaw.take(3).toLongOrNull() ?: 0L
+            if (lrcMetaTagRegex.containsMatchIn(line)) continue
+            val matches = lrcTimeTagRegex.findAll(line).toList()
+            if (matches.isEmpty()) continue
+            val text = line.replace(lrcTagRegex, "").trim()
+            for (match in matches) {
+                val min = match.groupValues[1].toLongOrNull() ?: continue
+                val s = match.groupValues[2].toLongOrNull() ?: continue
+                val fracRaw = match.groupValues[3]
+                val ms = when (fracRaw.length) {
+                    0 -> 0L
+                    1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+                    2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+                    else -> fracRaw.take(3).toLongOrNull() ?: 0L
+                }
+                val start = ((min * 60L + s) * 1000L + ms + offsetMs).coerceAtLeast(0L)
+                if (text.isEmpty()) {
+                    entries.add(start to null)
+                } else if (!isCreditOrMetaLine(text, start, title, artist)) {
+                    entries.add(start to text)
+                }
             }
-            val text = match.groupValues[4].replace(lrcTagRegex, "").trim()
-            if (text.isEmpty()) continue
-            val start = ((min * 60L + s) * 1000L + ms + offsetMs).coerceAtLeast(0L)
-            if (isCreditOrMetaLine(text, start)) continue
-            entries.add(start to text)
         }
-        if (entries.isEmpty()) return null
         val sorted = entries.sortedBy { it.first }
-        val paragraphs = sorted.mapIndexed { idx, (start, text) ->
-            val end = if (idx + 1 < sorted.size) maxOf(start + 200L, sorted[idx + 1].first) else start + 4_000L
-            """<p begin="${sec(start)}" end="${sec(end)}">${xml(text)}</p>"""
+        val lines = sorted.filter { it.second != null }
+        if (lines.isEmpty()) return null
+        val paragraphs = lines.mapIndexed { idx, (start, text) ->
+            val nextBoundary = sorted.firstOrNull { it.first > start }?.first
+            val end = when {
+                nextBoundary != null -> maxOf(start + 200L, nextBoundary)
+                idx + 1 < lines.size -> maxOf(start + 200L, lines[idx + 1].first)
+                else -> start + 4_000L
+            }
+            """<p begin="${sec(start)}" end="${sec(end)}">${xml(text!!)}</p>"""
         }
         return wrapLineTtml(paragraphs)
     }

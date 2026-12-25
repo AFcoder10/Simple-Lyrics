@@ -13,9 +13,9 @@ import com.lyrq.app.core.LyricsTimingType
  */
 object LrcParser {
     private val timeTagRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
-    private val offsetTagRegex = Regex("""^\[offset:([+-]?\d+)]""", RegexOption.IGNORE_CASE)
-    private val metaTagRegex = Regex("""^\[(?:ti|ar|al|by|au|length|re|ve|language|hash|id|kuwo|ml|ver):""", RegexOption.IGNORE_CASE)
-    private val anyTagRegex = Regex("""\[[^\]]*]""")
+    private val offsetTagRegex = Regex("""^\[\s*offset\s*:\s*([+-]?\d+)\s*]""", RegexOption.IGNORE_CASE)
+    private val metaTagRegex = Regex("""^\[(?:ti|ar|al|by|au|length|re|ve|language|hash|id|kuwo|ml|ver|tool)\s*:""", RegexOption.IGNORE_CASE)
+    private val anyTagRegex = Regex("""\[[^\]]*]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>""")
 
     fun parse(
         lrc: String,
@@ -24,10 +24,10 @@ object LrcParser {
         sourceProvider: String? = null,
     ): LyricsData {
         var offsetMs = 0L
-        val entries = mutableListOf<Pair<Double, String>>()
+        val entries = mutableListOf<Pair<Double, String?>>()
 
-        for (raw in lrc.lineSequence()) {
-            val line = raw.trim()
+        for (raw in lrc.removePrefix("\uFEFF").lineSequence()) {
+            val line = raw.trim().removePrefix("\uFEFF")
             if (line.isEmpty()) continue
             offsetTagRegex.find(line)?.let {
                 offsetMs = it.groupValues[1].toLongOrNull() ?: 0L
@@ -39,7 +39,6 @@ object LrcParser {
             if (matches.isEmpty()) continue
 
             val text = line.replace(anyTagRegex, "").trim()
-            if (text.isEmpty()) continue
 
             for (m in matches) {
                 val min = m.groupValues[1].toLongOrNull() ?: continue
@@ -52,22 +51,27 @@ object LrcParser {
                     else -> fracRaw.take(3).toLongOrNull() ?: 0L
                 }
                 val startMs = ((min * 60L + sec) * 1000L + ms + offsetMs).coerceAtLeast(0L)
-                if (TtmlConverters.isCreditOrMetaLine(text, startMs, title, artist)) continue
-                entries.add((startMs / 1000.0) to text)
+                if (text.isEmpty()) {
+                    entries.add((startMs / 1000.0) to null)
+                } else if (!TtmlConverters.isCreditOrMetaLine(text, startMs, title, artist)) {
+                    entries.add((startMs / 1000.0) to text)
+                }
             }
         }
 
-        if (entries.isEmpty()) return LyricsData.Empty
-
         val sorted = entries.sortedBy { it.first }
-        val lines = sorted.mapIndexed { idx, (start, text) ->
-            val end = if (idx + 1 < sorted.size) {
-                maxOf(start + 0.35, sorted[idx + 1].first)
-            } else {
-                start + 4.0
+        val nonEmpty = sorted.filter { it.second != null }
+        if (nonEmpty.isEmpty()) return LyricsData.Empty
+
+        val lines = nonEmpty.mapIndexed { idx, (start, text) ->
+            val nextBoundary = sorted.firstOrNull { it.first > start }?.first
+            val end = when {
+                nextBoundary != null -> maxOf(start + 0.35, nextBoundary)
+                idx + 1 < nonEmpty.size -> maxOf(start + 0.35, nonEmpty[idx + 1].first)
+                else -> start + 4.0
             }
             LyricsLine(
-                text = text,
+                text = text!!,
                 startTime = start,
                 endTime = end,
             )

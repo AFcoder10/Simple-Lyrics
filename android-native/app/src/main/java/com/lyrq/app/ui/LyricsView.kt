@@ -32,10 +32,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +119,35 @@ private const val UNBLUR_LEAD_SEC = 0.40
 private const val LINE_LEAD_SEC = 0.20
 private const val LOCK_ZONE_FRACTION = 0.18f
 
+/**
+ * Latest timestamp where a line can still be animating word/letter settle-back.
+ * Used to scope per-frame recomposition strictly to active, pre-active, and settling lines.
+ */
+private fun lineSettleEndSec(line: LyricsLine, timingType: LyricsTimingType): Double {
+    if (timingType != LyricsTimingType.WORD) return line.endTime + 0.10
+    var maxEnd = line.endTime + 2.45
+    for (w in line.words) {
+        val dur = (w.endTime - w.startTime).coerceAtLeast(0.05)
+        if (dur > 1.0) {
+            maxEnd = maxOf(maxEnd, w.startTime + dur * 1.14 + 2.45)
+        } else {
+            maxEnd = maxOf(maxEnd, w.endTime + 2.40)
+        }
+    }
+    val translit = line.transliteratedWords
+    if (translit != null) {
+        for (w in translit) {
+            val dur = (w.endTime - w.startTime).coerceAtLeast(0.05)
+            if (dur > 1.0) {
+                maxEnd = maxOf(maxEnd, w.startTime + dur * 1.14 + 2.45)
+            } else {
+                maxEnd = maxOf(maxEnd, w.endTime + 2.40)
+            }
+        }
+    }
+    return maxEnd
+}
+
 private const val WAVE_STAGGER_SEC = 0.045f
 private const val WAVE_MAX_LINES = 6
 private const val WAVE_MAX_POS_AMP = 42f
@@ -131,6 +162,7 @@ private data class ScrollSample(val timeSec: Float, val offsetPx: Float)
  * `firstVisibleItemIndex` crossings NEVER spike or jitter.
  */
 private class DominoWaveTracker {
+    val frameTick = mutableLongStateOf(0L)
     private val samples = ArrayDeque<ScrollSample>()
     private val prevItemOffsets = mutableMapOf<Int, Int>()
     private var cumulativeScrollPx = 0f
@@ -246,7 +278,7 @@ private enum class LinePhase { PAST, ACTIVE, UPCOMING, FUTURE }
 fun LyricsView(
     trackKey: String,
     lyricsData: LyricsData?,
-    positionMs: Long,
+    positionProvider: () -> Long,
     isLoading: Boolean,
     errorMessage: String?,
     controlsVisible: Boolean,
@@ -307,9 +339,9 @@ fun LyricsView(
     var firstScroll by remember(trackKey, lyricsData) { mutableStateOf(true) }
     var lastScrolledLine by remember(trackKey, lyricsData) { mutableIntStateOf(-1) }
 
-    // Non-blocking scroll-history domino wave tracker (only active while auto-scroll & foregrounded)
+    // Non-blocking scroll-history domino wave tracker (only active while auto-scroll & foregrounded).
+    // Writes frameTick strictly for draw-phase graphicsLayer reads -> zero extra recomposition!
     val waveTracker = remember(trackKey, lyricsData) { DominoWaveTracker() }
-    var waveFrameTick by remember { mutableLongStateOf(0L) }
     val autoScrollActive = lyricsData.timingType != LyricsTimingType.NONE && !manualScrollPause && !firstScroll
 
     LaunchedEffect(autoScrollActive, isAppStarted, trackKey, lyricsData) {
@@ -323,37 +355,50 @@ fun LyricsView(
                     visibleItems = listState.layoutInfo.visibleItemsInfo,
                     timeSec = waveTracker.nowSec(),
                 )
-                waveFrameTick = frameNs
+                waveTracker.frameTick.longValue = frameNs
             }
         }
     }
 
-    val posSeconds = positionMs / 1000.0
-    val leadPosSeconds = posSeconds + SCROLL_LEAD_SEC
+    val currentPosProviderState = rememberUpdatedState(positionProvider)
 
-    val activeIndices = lyricsData.activeLineIndices(posSeconds)
+    val activeIndices by remember(lyricsData) {
+        derivedStateOf {
+            lyricsData.activeLineIndices(currentPosProviderState.value() / 1000.0)
+        }
+    }
     // Apply 0.30s early lead, strictly targeting main (non-background) lines for auto-scroll.
-    val scrollFocusIndex = lyricsData.activeLineIndices(leadPosSeconds)
-        .firstOrNull { !lyricsData.lines[it].isBackground }
-        ?: lyricsData.lines.indexOfLast { !it.isBackground && it.startTime <= leadPosSeconds }
-            .takeIf { it >= 0 }
-        ?: lyricsData.lines.indexOfFirst { !it.isBackground }.coerceAtLeast(0)
+    val scrollFocusIndex by remember(lyricsData) {
+        derivedStateOf {
+            val leadPosSeconds = currentPosProviderState.value() / 1000.0 + SCROLL_LEAD_SEC
+            lyricsData.activeLineIndices(leadPosSeconds)
+                .firstOrNull { !lyricsData.lines[it].isBackground }
+                ?: lyricsData.lines.indexOfLast { !it.isBackground && it.startTime <= leadPosSeconds }
+                    .takeIf { it >= 0 }
+                ?: lyricsData.lines.indexOfFirst { !it.isBackground }.coerceAtLeast(0)
+        }
+    }
     val visualFocusIndex = scrollFocusIndex
+    val scrollFocusIndexState = rememberUpdatedState(scrollFocusIndex)
+    val autoScrollActiveState = rememberUpdatedState(autoScrollActive)
 
     // Trigger musical word-to-word haptics via LaunchedEffect (never as a LazyColumn composition side-effect).
-    val currentActiveWordInfo = if (
-        hapticEnabled && wordToWordHapticsEnabled && lyricsData.timingType == LyricsTimingType.WORD
-    ) {
-        activeIndices.firstNotNullOfOrNull { lineIdx ->
-            val l = lyricsData.lines[lineIdx]
-            val w = l.words.firstOrNull { posSeconds >= it.startTime && posSeconds < it.endTime }
-            w?.let {
-                val dur = (it.endTime - it.startTime).coerceAtLeast(0.05)
-                Triple("$lineIdx:${it.startTime}", dur, l.isBackground)
+    val currentActiveWordInfo by remember(lyricsData, hapticEnabled, wordToWordHapticsEnabled) {
+        derivedStateOf {
+            if (hapticEnabled && wordToWordHapticsEnabled && lyricsData.timingType == LyricsTimingType.WORD) {
+                val posSeconds = currentPosProviderState.value() / 1000.0
+                activeIndices.firstNotNullOfOrNull { lineIdx ->
+                    val l = lyricsData.lines[lineIdx]
+                    val w = l.words.firstOrNull { posSeconds >= it.startTime && posSeconds < it.endTime }
+                    w?.let {
+                        val dur = (it.endTime - it.startTime).coerceAtLeast(0.05)
+                        Triple("$lineIdx:${it.startTime}", dur, l.isBackground)
+                    }
+                }
+            } else {
+                null
             }
         }
-    } else {
-        null
     }
     LaunchedEffect(currentActiveWordInfo?.first) {
         val info = currentActiveWordInfo ?: return@LaunchedEffect
@@ -509,16 +554,59 @@ fun LyricsView(
                 val isFocused = idx == visualFocusIndex
                 val distance = abs(idx - visualFocusIndex)
 
+                val isPastLine by remember(line) {
+                    derivedStateOf {
+                        (currentPosProviderState.value() / 1000.0) >= line.endTime
+                    }
+                }
+                val isWithinSharpWindow by remember(line, lyricsData.timingType) {
+                    derivedStateOf {
+                        if (lyricsData.timingType == LyricsTimingType.NONE) return@derivedStateOf true
+                        val p = currentPosProviderState.value() / 1000.0
+                        p >= (line.startTime - UNBLUR_LEAD_SEC) && p < line.endTime
+                    }
+                }
+                val linePreActive by remember(line, lyricsData.timingType) {
+                    derivedStateOf {
+                        if (lyricsData.timingType != LyricsTimingType.LINE) return@derivedStateOf false
+                        val p = currentPosProviderState.value() / 1000.0
+                        p >= (line.startTime - LINE_LEAD_SEC) && p < line.endTime
+                    }
+                }
+                val bgPreActive by remember(line, lyricsData.timingType) {
+                    derivedStateOf {
+                        if (!line.isBackground || lyricsData.timingType == LyricsTimingType.NONE) {
+                            return@derivedStateOf false
+                        }
+                        val p = currentPosProviderState.value() / 1000.0
+                        p >= (line.startTime - 0.35) && p < line.endTime
+                    }
+                }
+                val needsLiveWordTime by remember(line, lyricsData.timingType) {
+                    derivedStateOf {
+                        if (lyricsData.timingType != LyricsTimingType.WORD) return@derivedStateOf false
+                        val p = currentPosProviderState.value() / 1000.0
+                        p >= (line.startTime - UNBLUR_LEAD_SEC - 0.10) &&
+                            p <= lineSettleEndSec(line, lyricsData.timingType)
+                    }
+                }
+
+                val linePosSeconds = if (needsLiveWordTime) {
+                    currentPosProviderState.value() / 1000.0
+                } else if (isPastLine) {
+                    line.endTime + 10.0
+                } else {
+                    line.startTime - 10.0
+                }
+
                 val phase = when {
                     isActive -> LinePhase.ACTIVE
-                    posSeconds >= line.endTime -> LinePhase.PAST
+                    isPastLine -> LinePhase.PAST
                     distance <= 2 -> LinePhase.UPCOMING
                     else -> LinePhase.FUTURE
                 }
 
-                // Only blur while auto-scroll is active, and only AFTER a line ends or >0.2s ahead.
-                val isWithinSharpWindow = posSeconds >= (line.startTime - UNBLUR_LEAD_SEC) &&
-                    posSeconds < line.endTime
+                // Only blur while auto-scroll is active, and only AFTER a line ends or >0.4s ahead.
                 val targetBlurDp = if (
                     autoScrollActive &&
                     !performanceMode &&
@@ -545,18 +633,24 @@ fun LyricsView(
                     1f
                 }
 
-                // Smooth cascading domino wave lag while auto-scrolling
-                val dominoOffsetPx = if (autoScrollActive && idx > scrollFocusIndex && waveFrameTick >= 0L) {
-                    waveTracker.offsetForLine(idx, idx - scrollFocusIndex, waveTracker.nowSec())
-                } else {
-                    0f
+                // Read domino wave offset strictly inside graphicsLayer -> zero extra recomposition!
+                val dominoOffsetProvider = remember(waveTracker, idx) {
+                    {
+                        val tick = waveTracker.frameTick.longValue
+                        val focus = scrollFocusIndexState.value
+                        if (autoScrollActiveState.value && tick >= 0L && idx > focus) {
+                            waveTracker.offsetForLine(idx, idx - focus, waveTracker.nowSec())
+                        } else {
+                            0f
+                        }
+                    }
                 }
 
                 // Exact Flutter _InterludeDots before lines preceded by a >= 4.0s gap
                 val prevEnd = if (idx > 0) lyricsData.lines[idx - 1].endTime else 0.0
                 if (lyricsData.timingType != LyricsTimingType.NONE && line.startTime - prevEnd >= 4.0) {
-                    InterludeDots(
-                        posSeconds = posSeconds,
+                    InterludeDotsSlot(
+                        positionProviderState = currentPosProviderState,
                         gapStart = prevEnd,
                         gapEnd = line.startTime,
                         hidden = manualScrollPause,
@@ -566,15 +660,17 @@ fun LyricsView(
                 LyricsLineItem(
                     line = line,
                     timingType = lyricsData.timingType,
-                    posSeconds = posSeconds,
+                    posSeconds = linePosSeconds,
                     isActive = isActive,
                     isFocused = isFocused,
+                    linePreActive = linePreActive,
+                    bgPreActive = bgPreActive,
                     phase = phase,
                     distance = distance,
                     edgeFade = edgeFade,
                     hasDuet = hasDuet,
                     blurDp = blurDp,
-                    dominoOffsetPx = dominoOffsetPx,
+                    dominoOffsetProvider = dominoOffsetProvider,
                     fontSizeSp = fontSizeSp,
                     romanizationEnabled = romanizationEnabled,
                     onClick = {
@@ -626,12 +722,14 @@ private fun LyricsLineItem(
     posSeconds: Double,
     isActive: Boolean,
     isFocused: Boolean,
+    linePreActive: Boolean,
+    bgPreActive: Boolean,
     phase: LinePhase,
     distance: Int,
     edgeFade: Float,
     hasDuet: Boolean,
     blurDp: Float,
-    dominoOffsetPx: Float,
+    dominoOffsetProvider: () -> Float,
     fontSizeSp: Float,
     romanizationEnabled: Boolean,
     onClick: () -> Unit,
@@ -650,11 +748,14 @@ private fun LyricsLineItem(
     } else {
         line.words
     }
+    val wordGroups: List<List<LyricsWord>> = if (useRomanized && !line.transliteratedWords.isNullOrEmpty()) {
+        line.transliteratedWordGroups
+    } else if (useRomanized) {
+        emptyList()
+    } else {
+        line.wordGroups
+    }
 
-    val bgPreActive = line.isBackground && posSeconds >= (line.startTime - 0.35) && posSeconds < line.endTime
-    val linePreActive = timingType == LyricsTimingType.LINE &&
-        posSeconds >= (line.startTime - LINE_LEAD_SEC) &&
-        posSeconds < line.endTime
     val lineLit = timingType == LyricsTimingType.LINE && (phase == LinePhase.ACTIVE || linePreActive)
     val bgIsWordSynced = line.isBackground && timingType == LyricsTimingType.WORD && displayWords.isNotEmpty()
 
@@ -722,7 +823,7 @@ private fun LyricsLineItem(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                translationY = dominoOffsetPx
+                translationY = dominoOffsetProvider()
                 transformOrigin = TransformOrigin(if (isRight) 1f else 0f, 0.5f)
                 clip = false
             }
@@ -741,23 +842,7 @@ private fun LyricsLineItem(
     ) {
     val fillPosSeconds = posSeconds + FILL_LEAD_SEC
     if (timingType == LyricsTimingType.WORD && displayWords.isNotEmpty()) {
-            // Group consecutive syllable spans (no trailing space) into indivisible word units
-            // so FlowRow never breaks a multi-syllable word across two lines, while each
-            // syllable span still animates on its own timing.
-            val wordGroups = remember(displayWords) {
-                buildList {
-                    var current = mutableListOf<LyricsWord>()
-                    for (w in displayWords) {
-                        current.add(w)
-                        if (w.text.lastOrNull()?.isWhitespace() == true) {
-                            add(current)
-                            current = mutableListOf()
-                        }
-                    }
-                    if (current.isNotEmpty()) add(current)
-                }
-            }
-
+            // Use pre-grouped syllable units built once at parse time (zero allocation during flings).
             FlowRow(
                 horizontalArrangement = if (isRight) Arrangement.End else Arrangement.Start,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1117,6 +1202,32 @@ private fun flutterFillBrush(progress: Float, baseAlpha: Float): Brush {
         mid to Color.White.copy(alpha = alphaAt(mid)),
         s1 to Color.White.copy(alpha = alphaAt(s1)),
         1f to Color.White.copy(alpha = alphaAt(1f)),
+    )
+}
+
+/**
+ * Scoped wrapper so InterludeDots only reads live playback time while inside its gap.
+ */
+@Composable
+private fun InterludeDotsSlot(
+    positionProviderState: androidx.compose.runtime.State<() -> Long>,
+    gapStart: Double,
+    gapEnd: Double,
+    hidden: Boolean,
+) {
+    val inGap by remember(gapStart, gapEnd, hidden) {
+        derivedStateOf {
+            if (hidden) return@derivedStateOf false
+            val p = positionProviderState.value() / 1000.0
+            p >= gapStart && p < gapEnd
+        }
+    }
+    if (!inGap) return
+    InterludeDots(
+        posSeconds = positionProviderState.value() / 1000.0,
+        gapStart = gapStart,
+        gapEnd = gapEnd,
+        hidden = false,
     )
 }
 

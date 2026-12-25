@@ -31,10 +31,32 @@ data class LyricsLine(
     val transliteratedText: String? = null,
     val transliteratedWords: List<LyricsWord>? = null,
 ) {
+    val wordGroups: List<List<LyricsWord>> = groupLyricsWords(words)
+    val transliteratedWordGroups: List<List<LyricsWord>> = groupLyricsWords(transliteratedWords.orEmpty())
+
     val hasWordTiming: Boolean
         get() = words.isNotEmpty()
 
     fun isActiveAt(seconds: Double): Boolean = seconds >= startTime && seconds < endTime
+}
+
+/**
+ * Groups consecutive syllable spans (no trailing whitespace) into indivisible word units
+ * once at parse time so scrolling onto new lines never allocates lists during flings.
+ */
+fun groupLyricsWords(words: List<LyricsWord>): List<List<LyricsWord>> {
+    if (words.isEmpty()) return emptyList()
+    val groups = mutableListOf<List<LyricsWord>>()
+    var current = mutableListOf<LyricsWord>()
+    for (w in words) {
+        current.add(w)
+        if (w.text.lastOrNull()?.isWhitespace() == true) {
+            groups.add(current)
+            current = mutableListOf()
+        }
+    }
+    if (current.isNotEmpty()) groups.add(current)
+    return groups
 }
 
 data class LyricsData(

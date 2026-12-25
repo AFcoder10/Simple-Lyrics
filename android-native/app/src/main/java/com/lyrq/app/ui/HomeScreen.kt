@@ -335,11 +335,6 @@ fun HomeScreen() {
     }
 
     val displayArtwork = fetchedArtwork ?: mediaState.albumArt
-    val lyricsPosMs = if (useLyricsOffset) {
-        (visualPosMs + lyricsOffsetMs).coerceAtLeast(0L)
-    } else {
-        visualPosMs
-    }
 
     val handlePlayPause = {
         if (mediaState.isAdvancing) {
@@ -475,7 +470,13 @@ fun HomeScreen() {
                                 LyricsView(
                                     trackKey = mediaState.trackKey,
                                     lyricsData = lyricsData,
-                                    positionMs = lyricsPosMs,
+                                    positionProvider = {
+                                        if (useLyricsOffset) {
+                                            (visualPosMs + lyricsOffsetMs).coerceAtLeast(0L)
+                                        } else {
+                                            visualPosMs
+                                        }
+                                    },
                                     isLoading = lyricsLoading,
                                     errorMessage = lyricsError,
                                     controlsVisible = controlsVisible,

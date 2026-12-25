@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.simplelyrics.simple_lyrics"
+    namespace = "com.lyrq.app"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.simplelyrics.simple_lyrics.kt"
+        applicationId = "com.lyrq.app"
         minSdk = 31
         targetSdk = 36
         versionCode = 1
@@ -56,5 +56,4 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("androidx.media3:media3-exoplayer:1.9.2")
     implementation("androidx.media3:media3-exoplayer-hls:1.9.2")
-    implementation("androidx.media3:media3-session:1.9.2")
 }

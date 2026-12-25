@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SimpleLyricsNative"
+rootProject.name = "Lyrq"
 include(":app")

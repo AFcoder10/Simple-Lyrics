@@ -1,0 +1,249 @@
+package com.lyrq.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class BackgroundStyle {
+    SPINNING_BLUR,
+    ACRYLIC,
+    STATIC_COLOR,
+}
+
+/**
+ * Persists user settings via SharedPreferences and exposes reactive StateFlows.
+ */
+object SettingsStore {
+    private const val PREFS_NAME = "simple_lyrics_prefs"
+    private lateinit var prefs: SharedPreferences
+
+    private val _romanizationEnabled = MutableStateFlow(true)
+    val romanizationEnabled: StateFlow<Boolean> = _romanizationEnabled.asStateFlow()
+
+    private val _lyricsFontSize = MutableStateFlow(33f)
+    val lyricsFontSize: StateFlow<Float> = _lyricsFontSize.asStateFlow()
+
+    private val _lyricsOffsetMs = MutableStateFlow(0)
+    val lyricsOffsetMs: StateFlow<Int> = _lyricsOffsetMs.asStateFlow()
+
+    private val _hapticLyricsEnabled = MutableStateFlow(false)
+    val hapticLyricsEnabled: StateFlow<Boolean> = _hapticLyricsEnabled.asStateFlow()
+
+    private val _hapticIntensity = MutableStateFlow(0.5f)
+    val hapticIntensity: StateFlow<Float> = _hapticIntensity.asStateFlow()
+
+    private val _wordToWordHapticsEnabled = MutableStateFlow(true)
+    val wordToWordHapticsEnabled: StateFlow<Boolean> = _wordToWordHapticsEnabled.asStateFlow()
+
+    private val _parallaxEnabled = MutableStateFlow(false)
+    val parallaxEnabled: StateFlow<Boolean> = _parallaxEnabled.asStateFlow()
+
+    private val _parallaxStrength = MutableStateFlow(1f)
+    val parallaxStrength: StateFlow<Float> = _parallaxStrength.asStateFlow()
+
+    private val _performanceModeEnabled = MutableStateFlow(false)
+    val performanceModeEnabled: StateFlow<Boolean> = _performanceModeEnabled.asStateFlow()
+
+    private val _animatedArtworkEnabled = MutableStateFlow(true)
+    val animatedArtworkEnabled: StateFlow<Boolean> = _animatedArtworkEnabled.asStateFlow()
+
+    private val _showBackgroundInFullScreenArtwork = MutableStateFlow(false)
+    val showBackgroundInFullScreenArtwork: StateFlow<Boolean> =
+        _showBackgroundInFullScreenArtwork.asStateFlow()
+
+    private val _backgroundStyle = MutableStateFlow(BackgroundStyle.SPINNING_BLUR)
+    val backgroundStyle: StateFlow<BackgroundStyle> = _backgroundStyle.asStateFlow()
+
+    private val _blurIntensity = MutableStateFlow(3.0f)
+    val blurIntensity: StateFlow<Float> = _blurIntensity.asStateFlow()
+
+    private val _blurAnimationSpeed = MutableStateFlow(1f)
+    val blurAnimationSpeed: StateFlow<Float> = _blurAnimationSpeed.asStateFlow()
+
+    private val _grainIntensity = MutableStateFlow(0.04f)
+    val grainIntensity: StateFlow<Float> = _grainIntensity.asStateFlow()
+
+    private val _staticVibrancy = MutableStateFlow(1.8f)
+    val staticVibrancy: StateFlow<Float> = _staticVibrancy.asStateFlow()
+
+    private val _staticContrast = MutableStateFlow(1f)
+    val staticContrast: StateFlow<Float> = _staticContrast.asStateFlow()
+
+    val defaultProviderOrder: List<String> = listOf(
+        "bareminimum",
+        "lrcmux",
+        "unison",
+        "amll_ttml_db",
+        "lrc_red",
+        "rmm_revival",
+        "netease",
+        "kugou",
+        "qq_music",
+        "kuwo",
+        "lrclib",
+    )
+
+    val defaultDisabledProviders: Set<String> = setOf("kuwo")
+
+    private val _providerOrder = MutableStateFlow(defaultProviderOrder)
+    val providerOrder: StateFlow<List<String>> = _providerOrder.asStateFlow()
+
+    private val _disabledProviders = MutableStateFlow(defaultDisabledProviders)
+    val disabledProviders: StateFlow<Set<String>> = _disabledProviders.asStateFlow()
+
+    @Volatile
+    private var initialized = false
+
+    fun init(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            _romanizationEnabled.value = prefs.getBoolean("romanization_enabled", true)
+            _lyricsFontSize.value = prefs.getFloat("lyrics_font_size", 33f)
+            _lyricsOffsetMs.value = prefs.getInt("lyrics_offset_ms", 0)
+            _hapticLyricsEnabled.value = prefs.getBoolean("haptic_lyrics_enabled", false)
+            _hapticIntensity.value = prefs.getFloat("haptic_intensity", 0.5f)
+            _wordToWordHapticsEnabled.value = prefs.getBoolean("word_to_word_haptics_enabled", true)
+            _parallaxEnabled.value = prefs.getBoolean("parallax_enabled", false)
+            _parallaxStrength.value = prefs.getFloat("parallax_strength", 1f)
+            _performanceModeEnabled.value = prefs.getBoolean("performance_mode_enabled", false)
+            _animatedArtworkEnabled.value = prefs.getBoolean("animated_artwork_enabled", true)
+            _showBackgroundInFullScreenArtwork.value =
+                prefs.getBoolean("show_background_in_full_screen_artwork", false)
+
+            val styleIdx = prefs.getInt("background_style", 0)
+                .coerceIn(0, BackgroundStyle.entries.lastIndex)
+            _backgroundStyle.value = BackgroundStyle.entries[styleIdx]
+
+            _blurIntensity.value = prefs.getFloat("blur_intensity", 3.0f)
+            _blurAnimationSpeed.value = prefs.getFloat("blur_animation_speed", 1f)
+            _grainIntensity.value = prefs.getFloat("grain_intensity", 0.04f)
+            _staticVibrancy.value = prefs.getFloat("static_vibrancy", 1.8f)
+            _staticContrast.value = prefs.getFloat("static_contrast", 1f)
+
+            val savedOrder = prefs.getString("lyrics_provider_order", null)
+                ?.split(',')
+                ?.filter { it in defaultProviderOrder }
+                .orEmpty()
+            val mergedOrder = (savedOrder + defaultProviderOrder).distinct()
+            _providerOrder.value = mergedOrder
+            _disabledProviders.value = prefs.getStringSet("lyrics_disabled_providers", defaultDisabledProviders)
+                ?.filter { it in defaultProviderOrder }
+                ?.toSet()
+                ?: defaultDisabledProviders
+            initialized = true
+        }
+    }
+
+    fun setRomanizationEnabled(value: Boolean) {
+        _romanizationEnabled.value = value
+        prefs.edit().putBoolean("romanization_enabled", value).apply()
+    }
+
+    fun setLyricsFontSize(value: Float) {
+        val clamped = value.coerceIn(20f, 60f)
+        _lyricsFontSize.value = clamped
+        prefs.edit().putFloat("lyrics_font_size", clamped).apply()
+    }
+
+    fun setLyricsOffsetMs(value: Int) {
+        _lyricsOffsetMs.value = value
+        prefs.edit().putInt("lyrics_offset_ms", value).apply()
+    }
+
+    fun setHapticLyricsEnabled(value: Boolean) {
+        _hapticLyricsEnabled.value = value
+        prefs.edit().putBoolean("haptic_lyrics_enabled", value).apply()
+    }
+
+    fun setHapticIntensity(value: Float) {
+        _hapticIntensity.value = value
+        prefs.edit().putFloat("haptic_intensity", value).apply()
+    }
+
+    fun setWordToWordHapticsEnabled(value: Boolean) {
+        _wordToWordHapticsEnabled.value = value
+        prefs.edit().putBoolean("word_to_word_haptics_enabled", value).apply()
+    }
+
+    fun setParallaxEnabled(value: Boolean) {
+        _parallaxEnabled.value = value
+        prefs.edit().putBoolean("parallax_enabled", value).apply()
+    }
+
+    fun setParallaxStrength(value: Float) {
+        _parallaxStrength.value = value
+        prefs.edit().putFloat("parallax_strength", value).apply()
+    }
+
+    fun setPerformanceModeEnabled(value: Boolean) {
+        _performanceModeEnabled.value = value
+        prefs.edit().putBoolean("performance_mode_enabled", value).apply()
+    }
+
+    fun setAnimatedArtworkEnabled(value: Boolean) {
+        _animatedArtworkEnabled.value = value
+        prefs.edit().putBoolean("animated_artwork_enabled", value).apply()
+    }
+
+    fun setShowBackgroundInFullScreenArtwork(value: Boolean) {
+        _showBackgroundInFullScreenArtwork.value = value
+        prefs.edit().putBoolean("show_background_in_full_screen_artwork", value).apply()
+    }
+
+    fun setBackgroundStyle(style: BackgroundStyle) {
+        _backgroundStyle.value = style
+        prefs.edit().putInt("background_style", style.ordinal).apply()
+    }
+
+    fun setBlurIntensity(value: Float) {
+        _blurIntensity.value = value
+        prefs.edit().putFloat("blur_intensity", value).apply()
+    }
+
+    fun setBlurAnimationSpeed(value: Float) {
+        _blurAnimationSpeed.value = value
+        prefs.edit().putFloat("blur_animation_speed", value).apply()
+    }
+
+    fun setGrainIntensity(value: Float) {
+        _grainIntensity.value = value
+        prefs.edit().putFloat("grain_intensity", value).apply()
+    }
+
+    fun setStaticVibrancy(value: Float) {
+        _staticVibrancy.value = value
+        prefs.edit().putFloat("static_vibrancy", value).apply()
+    }
+
+    fun setStaticContrast(value: Float) {
+        _staticContrast.value = value
+        prefs.edit().putFloat("static_contrast", value).apply()
+    }
+
+    fun setProviderOrder(order: List<String>) {
+        val cleaned = (order.filter { it in defaultProviderOrder } + defaultProviderOrder).distinct()
+        _providerOrder.value = cleaned
+        prefs.edit().putString("lyrics_provider_order", cleaned.joinToString(",")).apply()
+    }
+
+    fun setProviderEnabled(id: String, enabled: Boolean) {
+        if (id !in defaultProviderOrder) return
+        val next = _disabledProviders.value.toMutableSet()
+        if (enabled) next.remove(id) else next.add(id)
+        _disabledProviders.value = next
+        prefs.edit().putStringSet("lyrics_disabled_providers", next).apply()
+    }
+
+    fun resetProviderDefaults() {
+        _providerOrder.value = defaultProviderOrder
+        _disabledProviders.value = defaultDisabledProviders
+        prefs.edit()
+            .putString("lyrics_provider_order", defaultProviderOrder.joinToString(","))
+            .putStringSet("lyrics_disabled_providers", defaultDisabledProviders)
+            .apply()
+    }
+}

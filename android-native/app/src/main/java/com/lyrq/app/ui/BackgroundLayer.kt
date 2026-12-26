@@ -286,12 +286,19 @@ private fun SpinningBlurred3LayerCanvas(
     filterQuality: FilterQuality,
 ) {
     var frameTick by remember { mutableLongStateOf(0L) }
+    // Persisted across play/pause transitions so speed ramps smoothly instead of snapping.
+    val momentumState = remember { floatArrayOf(if (isPlaying) 1f else 0f) }
 
     LaunchedEffect(isPlaying, speed, isAppActive) {
         if (!isAppActive) return@LaunchedEffect
-        var momentum = if (isPlaying) 1f else 0.14f
+        val targetMomentum = if (isPlaying) 1f else 0f
+        if (!isPlaying && momentumState[0] <= 0.002f) {
+            momentumState[0] = 0f
+            return@LaunchedEffect
+        }
         var lastNs = 0L
         while (true) {
+            var settledStopped = false
             withFrameNanos { frameNs ->
                 if (lastNs == 0L) {
                     lastNs = frameNs
@@ -299,18 +306,23 @@ private fun SpinningBlurred3LayerCanvas(
                     val elapsedNs = frameNs - lastNs
                     if (elapsedNs >= BG_FRAME_INTERVAL_NS) {
                         val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.25f)
-                        val targetMomentum = if (isPlaying) 1f else 0.14f
-                        val damp = 1f - exp(-dt * 2.4f)
-                        momentum += (targetMomentum - momentum) * damp
-                        if (kotlin.math.abs(targetMomentum - momentum) < 0.002f) {
-                            momentum = targetMomentum
+                        val rate = if (isPlaying) 1.6f else 1.4f
+                        val damp = 1f - exp(-dt * rate)
+                        var m = momentumState[0] + (targetMomentum - momentumState[0]) * damp
+                        if (kotlin.math.abs(targetMomentum - m) < 0.002f) {
+                            m = targetMomentum
                         }
-                        drift.step(dt * speed.coerceIn(0.1f, 10f) * momentum)
-                        frameTick = frameNs
+                        momentumState[0] = m
+                        if (m > 0f) {
+                            drift.step(dt * speed.coerceIn(0.1f, 10f) * m)
+                            frameTick = frameNs
+                        }
                         lastNs = frameNs
+                        if (!isPlaying && m <= 0f) settledStopped = true
                     }
                 }
             }
+            if (settledStopped) break
         }
     }
 

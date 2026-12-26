@@ -86,7 +86,7 @@ private fun smoothBell010(t: Float): Float {
 
 /**
  * Asymmetric smooth bounce envelope: cosine rise to exact peak (1.0) at endTime,
- * followed immediately by a fluid settle back to exact 0.0 over 2.3s.
+ * followed immediately by a calm cosine settle back to exact 0.0 (C1 continuous at peak).
  */
 private fun slowSettlePulse(
     posSeconds: Double,
@@ -104,9 +104,7 @@ private fun slowSettlePulse(
     val after = elapsed - dur
     if (after >= settleSeconds) return 0f
     val t = (after / settleSeconds).toFloat().coerceIn(0f, 1f)
-    // Smooth ease-out decay starting from peak (1.0) to exact 0.0 at 2.3s.
-    val u = 1f - t
-    return u * u * u
+    return 0.5f * (1f + cos(Math.PI * t).toFloat())
 }
 
 /** Weighty, smooth critically-damped spring matching Flutter auto-scroll. */

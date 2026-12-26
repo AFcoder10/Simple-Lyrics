@@ -256,28 +256,59 @@ object LyricsProviders {
         val hits = JSONObject(searchRaw).optJSONArray("data") ?: return null
         val nt = ProviderMatch.normalize(req.title)
 
-        var chosenId: String? = null
+        data class Cand(
+            val syncTier: Int,
+            val exactTitle: Int,
+            val effectiveScore: Double,
+            val votes: Int,
+            val durDiff: Int,
+            val id: String,
+        )
+        val candidates = mutableListOf<Cand>()
         for (i in 0 until hits.length()) {
             val hit = hits.optJSONObject(i) ?: continue
             val t = hit.optString("song").ifBlank { hit.optString("title") }
             val a = hit.optString("artist")
-            if (ProviderMatch.normalize(t) == nt && ProviderMatch.sameArtist(a, req.artist)) {
-                chosenId = hit.opt("id")?.toString()
-                break
+            val id = hit.opt("id")?.toString()?.takeIf { it.isNotBlank() } ?: continue
+            if (!ProviderMatch.sameTitle(t, req.title) || !ProviderMatch.sameArtist(a, req.artist)) continue
+            if (hasVersionMismatch(t, req.title)) continue
+            val dur = hit.optInt("duration", 0)
+            if (!ProviderMatch.durationMatches(dur, req.durationSec, toleranceSec = 8)) continue
+            val syncType = hit.optString("syncType").lowercase()
+            val fmt = hit.optString("format").lowercase()
+            val tier = when {
+                syncType == "richsync" || syncType == "word" -> 0
+                syncType == "synced" || syncType == "line" || fmt == "lrc" -> 1
+                fmt == "ttml" -> 1
+                else -> 2
             }
+            val exact = if (ProviderMatch.normalize(t) == nt) 0 else 1
+            val eff = hit.optDouble("effectiveScore", 0.0)
+            val votes = hit.optInt("voteCount", 0)
+            val diff = if (req.durationSec > 0 && dur > 0) abs(dur - req.durationSec) else 0
+            candidates.add(Cand(tier, exact, eff, votes, diff, id))
         }
-        if (chosenId.isNullOrBlank()) return null
+        candidates.sortWith(
+            compareBy<Cand>({ it.syncTier }, { it.exactTitle })
+                .thenByDescending { it.effectiveScore }
+                .thenByDescending { it.votes }
+                .thenBy { it.durDiff },
+        )
 
-        val detailRaw = ProviderHttp.getText("https://unison.boidu.dev/lyrics/${ProviderHttp.encode(chosenId)}") ?: return null
-        val data = JSONObject(detailRaw).optJSONObject("data") ?: return null
-        val lyrics = data.optString("lyrics")
-        if (lyrics.isBlank()) return null
-        val format = data.optString("format").lowercase()
-        return when {
-            format == "ttml" || lyrics.contains("<tt", ignoreCase = true) -> lyrics
-            format == "lrc" || Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(lyrics) -> TtmlConverters.lrcToTtml(lyrics, req.title, req.artist)
-            else -> TtmlConverters.plainToTtml(lyrics)
+        for (cand in candidates.take(3)) {
+            val detailRaw = ProviderHttp.getText("https://unison.boidu.dev/lyrics/${ProviderHttp.encode(cand.id)}") ?: continue
+            val data = runCatching { JSONObject(detailRaw).optJSONObject("data") }.getOrNull() ?: continue
+            val lyrics = data.optString("lyrics")
+            if (lyrics.isBlank()) continue
+            val format = data.optString("format").lowercase()
+            val ttml = when {
+                format == "ttml" || lyrics.contains("<tt", ignoreCase = true) -> TtmlConverters.appleTtmlNormalize(lyrics)
+                format == "lrc" || Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(lyrics) -> TtmlConverters.lrcToTtml(lyrics, req.title, req.artist)
+                else -> TtmlConverters.plainToTtml(lyrics)
+            }
+            if (!ttml.isNullOrBlank()) return ttml
         }
+        return null
     }
 
     // 5. RMM Revival — spicy_lyrics / Apple Music TTML via iTunes track ID

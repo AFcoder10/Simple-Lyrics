@@ -538,23 +538,30 @@ object LyricsProviders {
         return lrcFallback
     }
 
-    // 8. QQ Music — smartbox fallback + QRC 3DES-ECB decryption -> TTML
+    // 8. QQ Music — smartbox (with title fallback) + QRC 3DES-ECB decryption -> TTML
     private fun fetchQqMusic(req: ProviderLookupRequest): String? {
         val headers = mapOf("Referer" to "https://y.qq.com/")
-        val q = ProviderHttp.encode("${req.artist} ${req.title}")
-        val sbRaw = ProviderHttp.getText(
-            "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=$q&format=json",
-            headers,
-        ) ?: return null
-        val items = JSONObject(sbRaw)
-            .optJSONObject("data")
-            ?.optJSONObject("song")
-            ?.optJSONArray("itemlist")
-            ?: return null
+        val queries = listOf("${req.artist} ${req.title}", req.title).distinct()
+        var items: JSONArray? = null
+        for (query in queries) {
+            val sbRaw = ProviderHttp.getText(
+                "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=${ProviderHttp.encode(query)}&format=json",
+                headers,
+            ) ?: continue
+            val candidateItems = runCatching {
+                JSONObject(sbRaw).optJSONObject("data")?.optJSONObject("song")?.optJSONArray("itemlist")
+            }.getOrNull()
+            if (candidateItems != null && candidateItems.length() > 0) {
+                items = candidateItems
+                break
+            }
+        }
+        val songItems = items ?: return null
+
         val mids = JSONArray()
         val types = JSONArray()
-        for (i in 0 until items.length()) {
-            val mid = items.optJSONObject(i)?.optString("mid").orEmpty()
+        for (i in 0 until songItems.length()) {
+            val mid = songItems.optJSONObject(i)?.optString("mid").orEmpty()
             if (mid.isNotBlank()) {
                 mids.put(mid)
                 types.put(0)
@@ -579,17 +586,41 @@ object LyricsProviders {
             ?.optJSONArray("tracks")
             ?: return null
 
+        val nt = ProviderMatch.normalize(req.title)
+        val matched = mutableListOf<Triple<Int, Int, String>>()
         for (i in 0 until tracks.length()) {
             val t = tracks.optJSONObject(i) ?: continue
-            if (!ProviderMatch.sameTitle(t.optString("name"), req.title)) continue
-            if (!ProviderMatch.durationMatches(t.optInt("interval", 0), req.durationSec)) continue
+            val name = t.optString("name")
             val mid = t.optString("mid")
-            if (mid.isBlank()) continue
+            if (mid.isBlank() || !ProviderMatch.sameTitle(name, req.title)) continue
+            if (hasVersionMismatch(name, req.title)) continue
+            val dur = t.optInt("interval", 0)
+            if (!ProviderMatch.durationMatches(dur, req.durationSec, toleranceSec = 8)) continue
+            val singersArr = t.optJSONArray("singer")
+            val singerStr = buildString {
+                if (singersArr != null) {
+                    for (j in 0 until singersArr.length()) {
+                        append(singersArr.optJSONObject(j)?.optString("name").orEmpty()).append(' ')
+                    }
+                }
+            }
+            val artistHit = ProviderMatch.sameArtist(singerStr, req.artist)
+            val exact = if (ProviderMatch.normalize(name) == nt) 0 else 1
+            val diff = if (req.durationSec > 0 && dur > 0) abs(dur - req.durationSec) else 0
+            // Allow artist alias mismatch (e.g. "Kanye West" <-> "Ye (侃爷)") only for exact multi-word titles within ±2s.
+            if (!artistHit && !(exact == 0 && diff <= 2 && nt.contains(' '))) continue
+            matched.add(Triple(if (artistHit) 0 else 1, exact * 100 + diff, mid))
+        }
+        matched.sortWith(compareBy({ it.first }, { it.second }))
 
-            val qrcBody = """{"comm":{"ct":"19","cv":"1873","uin":"0"},"req":{"module":"music.musichallSong.PlayLyricInfo","method":"GetPlayLyricInfo","param":{"songMID":"$mid","qrc":1,"qrc_t":0,"trans":1,"roma":1,"crypt":1}}}"""
+        var lrcFallback: String? = null
+        for ((_, _, mid) in matched.take(3)) {
+            val qrcBody = """{"comm":{"ct":"19","cv":"1873","uin":"0"},"req":{"module":"music.musichallSong.PlayLyricInfo","method":"GetPlayLyricInfo","param":{"songMID":"$mid","qrc":1,"qrc_t":0,"trans":0,"roma":0,"crypt":1}}}"""
             val qrcRaw = ProviderHttp.postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", qrcBody, headers)
             val encrypted = qrcRaw?.let {
-                JSONObject(it).optJSONObject("req")?.optJSONObject("data")?.optString("lyric")
+                runCatching {
+                    JSONObject(it).optJSONObject("req")?.optJSONObject("data")?.optString("lyric")
+                }.getOrNull()
             }.orEmpty()
             if (encrypted.isNotBlank()) {
                 val decoded = when {
@@ -600,19 +631,21 @@ object LyricsProviders {
                 decoded?.let { QrcCodec.toTtml(it, req.title, req.artist) }?.let { return it }
             }
 
-            val lrcRaw = ProviderHttp.getText(
-                "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=$mid&format=json&nobase64=1",
-                headers,
-            )
-            var text = lrcRaw?.let { JSONObject(it).optString("lyric") }.orEmpty()
-            if (text.isNotBlank() && !text.trim().startsWith("[")) {
-                text = runCatching { String(Base64.getDecoder().decode(text), Charsets.UTF_8) }.getOrDefault(text)
-            }
-            if (text.isNotBlank()) {
-                TtmlConverters.lrcToTtml(text, req.title, req.artist)?.let { return it }
+            if (lrcFallback == null) {
+                val lrcRaw = ProviderHttp.getText(
+                    "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=$mid&format=json&nobase64=1",
+                    headers,
+                )
+                var text = lrcRaw?.let { runCatching { JSONObject(it).optString("lyric") }.getOrNull() }.orEmpty()
+                if (text.isNotBlank() && !text.trim().startsWith("[")) {
+                    text = runCatching { String(Base64.getDecoder().decode(text), Charsets.UTF_8) }.getOrDefault(text)
+                }
+                if (text.isNotBlank()) {
+                    lrcFallback = TtmlConverters.lrcToTtml(text, req.title, req.artist)
+                }
             }
         }
-        return null
+        return lrcFallback
     }
 
     // 9. Kuwo — LRCX word-sync / LRC line-sync (opt-in, off by default)

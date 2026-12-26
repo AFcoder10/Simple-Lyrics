@@ -340,32 +340,70 @@ object LyricsProviders {
     // 5. RMM Revival — spicy_lyrics / Apple Music TTML via iTunes track ID
     private fun fetchRmmRevival(req: ProviderLookupRequest): String? {
         val term = ProviderHttp.encode("${req.artist} ${req.title}")
-        val itunesRaw = ProviderHttp.getText("https://itunes.apple.com/search?term=$term&entity=song&limit=8") ?: return null
+        val itunesRaw = ProviderHttp.getText("https://itunes.apple.com/search?term=$term&entity=song&limit=10") ?: return null
         val results = JSONObject(itunesRaw).optJSONArray("results") ?: return null
         val nt = ProviderMatch.normalize(req.title)
+        val wantedMeta = "${req.title} ${req.album.orEmpty()}"
 
-        val candidates = mutableListOf<Pair<Int, String>>()
+        val candidates = mutableListOf<Triple<Int, Int, String>>()
         for (i in 0 until results.length()) {
             val r = results.optJSONObject(i) ?: continue
-            if (ProviderMatch.normalize(r.optString("trackName")) != nt) continue
-            if (!ProviderMatch.sameArtist(r.optString("artistName"), req.artist)) continue
-            val tid = r.opt("trackId")?.toString() ?: continue
+            val trackName = r.optString("trackName")
+            val albumName = r.optString("collectionName")
+            val artistName = r.optString("artistName")
+            if (!ProviderMatch.sameTitle(trackName, req.title)) continue
+            if (!ProviderMatch.sameArtist(artistName, req.artist)) continue
+            if (hasVersionMismatch("$trackName $albumName", wantedMeta)) continue
+            val tid = r.opt("trackId")?.toString()?.takeIf { it.isNotBlank() } ?: continue
             val durSec = (r.optLong("trackTimeMillis", 0L) / 1000L).toInt()
+            if (!ProviderMatch.durationMatches(durSec, req.durationSec, toleranceSec = 8)) continue
+            val exact = if (ProviderMatch.normalize(trackName) == nt) 0 else 1
             val diff = if (req.durationSec > 0 && durSec > 0) abs(durSec - req.durationSec) else 0
-            candidates.add(diff to tid)
+            candidates.add(Triple(exact, diff, tid))
         }
-        val bestId = candidates.minByOrNull { it.first }?.second ?: return null
-        val raw = ProviderHttp.getText("https://lyrics.rmmreviv.al/lyrics?id=${ProviderHttp.encode(bestId)}") ?: return null
-        val root = JSONObject(raw)
-        val text = listOf("ttml", "content", "syncedLyrics", "lyrics")
-            .map { root.optString(it) }
-            .firstOrNull { it.isNotBlank() }
-            ?: return null
-        return when {
-            text.contains("<tt", ignoreCase = true) -> text
-            Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(text) -> TtmlConverters.lrcToTtml(text, req.title, req.artist)
-            else -> TtmlConverters.plainToTtml(text)
+        candidates.sortWith(compareBy({ it.first }, { it.second }))
+
+        var fallback: String? = null
+        for ((_, _, tid) in candidates.take(3)) {
+            val raw = ProviderHttp.getText("https://lyrics.rmmreviv.al/lyrics?id=${ProviderHttp.encode(tid)}") ?: continue
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            val text = listOf("ttml", "content", "syncedLyrics", "lyrics")
+                .map { root.optString(it) }
+                .firstOrNull { it.isNotBlank() }
+                ?: continue
+            val ttml = when {
+                text.contains("<tt", ignoreCase = true) -> {
+                    injectJsonSongwriters(TtmlConverters.appleTtmlNormalize(text), root.optJSONArray("songWriters"))
+                }
+                Regex("""\[\d{1,3}:\d{2}""").containsMatchIn(text) -> TtmlConverters.lrcToTtml(text, req.title, req.artist)
+                else -> TtmlConverters.plainToTtml(text)
+            } ?: continue
+            val timing = root.optString("ttmlTiming").lowercase()
+            if (timing == "word" || ttml.contains("""itunes:timing="Word"""", ignoreCase = true)) {
+                return ttml
+            }
+            if (fallback == null) fallback = ttml
         }
+        return fallback
+    }
+
+    private fun injectJsonSongwriters(ttml: String, songWriters: JSONArray?): String {
+        if (songWriters == null || songWriters.length() == 0 ||
+            ttml.contains("<songwriter", ignoreCase = true) ||
+            ttml.contains("<head", ignoreCase = true)
+        ) {
+            return ttml
+        }
+        val bodyIdx = ttml.indexOf("<body", ignoreCase = true)
+        if (bodyIdx < 0) return ttml
+        val tags = (0 until songWriters.length())
+            .map { songWriters.optString(it).trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("") { "<songwriter>${TtmlConverters.xml(it)}</songwriter>" }
+        if (tags.isEmpty()) return ttml
+        return ttml.substring(0, bodyIdx) +
+            "<head><metadata><songwriters>$tags</songwriters></metadata></head>" +
+            ttml.substring(bodyIdx)
     }
 
     // 6. NetEase — YRC word-sync / LRC line-sync

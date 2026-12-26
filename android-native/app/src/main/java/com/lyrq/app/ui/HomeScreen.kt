@@ -544,7 +544,7 @@ fun HomeScreen() {
                                 mediaState = mediaState,
                                 artwork = displayArtwork,
                                 tallVideoUrl = tallArtworkUrl,
-                                positionMs = visualPosMs,
+                                positionProvider = { visualPosMs },
                                 animatedEnabled = animatedArtworkEnabled && !performanceMode,
                                 showBgInFullScreen = showBgInFullScreen,
                                 onDismiss = { showFullScreenArtwork = false },

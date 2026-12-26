@@ -37,6 +37,8 @@ object AnimatedArtworkPreloader {
     private var player: ExoPlayer? = null
     private var loadedUrl: String? = null
 
+    fun isLoaded(url: String): Boolean = loadedUrl == url && player?.playbackState == Player.STATE_READY
+
     fun ensurePlayer(context: Context): ExoPlayer {
         return player ?: ExoPlayer.Builder(context.applicationContext).build().apply {
             repeatMode = Player.REPEAT_MODE_ALL
@@ -165,23 +167,22 @@ fun AnimatedArtworkPlayer(
         if (isPlaying) player.play() else player.pause()
     }
 
-    // Lock reflection capture to display vsync (withFrameNanos) and blur off the main thread
-    // so the bottom reflection stays tightly synced to the top video with zero jank.
+    // Sample reflection at ~10 fps (instead of 60 fps) to avoid stalling the GPU with
+    // per-frame TextureView.getBitmap() readbacks while keeping the heavily blurred ambient
+    // glow visually indistinguishable.
     val currentOnReflectionFrame by rememberUpdatedState(onReflectionFrame)
     LaunchedEffect(textureViewRef, firstFrameReady, isPlaying) {
         val tv = textureViewRef ?: return@LaunchedEffect
         if (!firstFrameReady || currentOnReflectionFrame == null) return@LaunchedEffect
         var capturedOnce = false
         while (true) {
-            var shouldBlur = false
             var rawFrame: Bitmap? = null
             withFrameNanos {
                 if (tv.isAvailable) {
                     rawFrame = runCatching { tv.getBitmap(24, 34) }.getOrNull()
-                    shouldBlur = rawFrame != null
                 }
             }
-            if (shouldBlur && rawFrame != null) {
+            if (rawFrame != null) {
                 val frame = rawFrame!!
                 val blurred = withContext(Dispatchers.Default) {
                     val out = blurBitmapFast(
@@ -199,7 +200,7 @@ fun AnimatedArtworkPlayer(
                 capturedOnce = true
             }
             if (!isPlaying && capturedOnce) break
-            if (!shouldBlur) delay(16L)
+            delay(if (rawFrame != null) 100L else 32L)
         }
     }
 
@@ -216,7 +217,7 @@ fun AnimatedArtworkPlayer(
             }
         }
         player.addListener(listener)
-        if (player.playbackState == Player.STATE_READY) {
+        if (AnimatedArtworkPreloader.isLoaded(url)) {
             firstFrameReady = true
         }
         onDispose {

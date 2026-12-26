@@ -7,6 +7,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -102,12 +103,13 @@ fun NowPlayingHeader(
     val currentOnPrevious by rememberUpdatedState(onPrevious)
     val swipeOffsetPx = remember { Animatable(0f) }
 
+    val fluidEase = remember { CubicBezierEasing(0.32f, 0f, 0.22f, 1f) }
     val artworkSharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
             Modifier.sharedBounds(
                 sharedContentState = rememberSharedContentState(key = "album_art"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 480) },
+                boundsTransform = { _, _ -> tween(durationMillis = 440, easing = fluidEase) },
                 resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
             )
         }
@@ -177,39 +179,29 @@ fun NowPlayingHeader(
                 contentAlignment = Alignment.Center,
             ) {
                 if (!hideArtworkSlot) {
-                    val staticContent: @Composable () -> Unit = {
-                        Crossfade(
-                            targetState = imageBitmap,
-                            animationSpec = tween(durationMillis = 520),
-                            label = "header_art_fade",
-                        ) { bmp ->
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
+                    // Rendered only while opening/closing FullScreenArtwork (fsActive == true);
+                    // keep crisp static bitmap here so we never spin up a cold ExoPlayer mid-morph.
+                    Crossfade(
+                        targetState = imageBitmap,
+                        animationSpec = tween(durationMillis = 420),
+                        label = "header_art_fade",
+                    ) { bmp ->
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "♪",
+                                    color = Color.White.copy(alpha = 0.35f),
+                                    fontSize = 26.sp,
                                 )
-                            } else {
-                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "♪",
-                                        color = Color.White.copy(alpha = 0.35f),
-                                        fontSize = 26.sp,
-                                    )
-                                }
                             }
                         }
-                    }
-
-                    if (animatedArtworkEnabled && !squareVideoUrl.isNullOrBlank()) {
-                        SquareAnimatedArtworkPlayer(
-                            url = squareVideoUrl,
-                            isPlaying = mediaState.isPlaying,
-                            placeholder = staticContent,
-                        )
-                    } else {
-                        staticContent()
                     }
                 }
             }

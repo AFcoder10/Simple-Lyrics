@@ -54,8 +54,8 @@ fun LyricsSourceSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xB314141A),
-        scrimColor = Color(0x4D000000),
+        containerColor = Color(0xFF14141A),
+        scrimColor = Color(0x66000000),
         tonalElevation = 0.dp,
         contentColor = Color.White,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),

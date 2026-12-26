@@ -953,16 +953,19 @@ private fun LandscapeLeftPane(
 
     BoxWithConstraints(
         modifier = modifier
-            .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+            .padding(start = 14.dp, end = 12.dp)
             .pointerInput(Unit) {
                 detectTapGestures { currentOnToggle() }
             },
         contentAlignment = Alignment.TopCenter,
     ) {
-        val metaReserve = 48.dp
+        val metaReserve = 44.dp
         val controlsReserve = 124.dp
-        val bigSize = minOf(maxWidth - 6.dp, maxHeight - 66.dp).coerceAtLeast(116.dp)
-        val smallSize = minOf(maxWidth - 8.dp, maxHeight - 182.dp).coerceAtLeast(98.dp)
+        // Symmetric top/bottom margin for the artwork when big (controls hidden):
+        // fits Title + Artist + comfortable bottom breathing room cleanly inside the bottom margin.
+        val edgeMargin = 66.dp
+        val bigSize = minOf(maxWidth - 16.dp, maxHeight - edgeMargin * 2f).coerceAtLeast(116.dp)
+        val smallSize = minOf(maxWidth - 16.dp, maxHeight - 194.dp).coerceAtLeast(98.dp)
 
         // Smooth, fluid ease-in-out (soft start, velvety landing, zero bounce/overshoot)
         val fluidEase = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)
@@ -972,11 +975,11 @@ private fun LandscapeLeftPane(
             label = "landscape_progress",
         )
         val artSize = bigSize + (smallSize - bigSize) * progress
-        val metaGap = 12.dp - 2.dp * progress
-        val bigBlockH = bigSize + 12.dp + metaReserve
-        val smallBlockH = smallSize + 10.dp + metaReserve + controlsReserve
-        val topBigY = ((maxHeight - bigBlockH) / 2f).coerceAtLeast(0.dp)
-        val topSmallY = ((maxHeight - smallBlockH) / 2f).coerceAtLeast(0.dp)
+        val metaGap = 10.dp - 2.dp * progress
+        // Big state centers the ARTWORK itself symmetrically (exact equal distance to top & bottom screen edges).
+        val topBigY = ((maxHeight - bigSize) / 2f).coerceAtLeast(edgeMargin)
+        val smallBlockH = smallSize + 8.dp + metaReserve + controlsReserve + 12.dp
+        val topSmallY = ((maxHeight - smallBlockH) / 2f).coerceAtLeast(12.dp)
         val blockTopY = topBigY + (topSmallY - topBigY) * progress
         val artCorner = 6.dp // Match portrait NowPlayingHeader artwork curve exactly
 
@@ -1135,7 +1138,7 @@ private fun LandscapeLeftPane(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(bottom = 2.dp),
+                .padding(bottom = 12.dp),
         )
     }
 }

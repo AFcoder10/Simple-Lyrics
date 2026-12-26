@@ -85,6 +85,7 @@ fun NowPlayingHeader(
     artwork: Bitmap?,
     squareVideoUrl: String? = null,
     animatedArtworkEnabled: Boolean = false,
+    hideArtworkSlot: Boolean = false,
     onArtworkClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onRotateClick: () -> Unit = {},
@@ -165,49 +166,51 @@ fun NowPlayingHeader(
                 .graphicsLayer { translationX = swipeOffsetPx.value },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Artwork thumbnail (200% larger: 136dp + minimal 6dp corner curve + live square video!)
+            // Artwork thumbnail slot (136dp + 6dp curve; hidden visually when the flying HeroArtwork renders on top)
             Box(
                 modifier = Modifier
                     .size(136.dp)
-                    .then(artworkSharedMod)
+                    .then(if (hideArtworkSlot) Modifier else artworkSharedMod)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.1f))
+                    .background(if (hideArtworkSlot) Color.Transparent else Color.White.copy(alpha = 0.1f))
                     .clickable(enabled = !mediaState.isEmpty, onClick = onArtworkClick),
                 contentAlignment = Alignment.Center,
             ) {
-                val staticContent: @Composable () -> Unit = {
-                    Crossfade(
-                        targetState = imageBitmap,
-                        animationSpec = tween(durationMillis = 520),
-                        label = "header_art_fade",
-                    ) { bmp ->
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "♪",
-                                    color = Color.White.copy(alpha = 0.35f),
-                                    fontSize = 26.sp,
+                if (!hideArtworkSlot) {
+                    val staticContent: @Composable () -> Unit = {
+                        Crossfade(
+                            targetState = imageBitmap,
+                            animationSpec = tween(durationMillis = 520),
+                            label = "header_art_fade",
+                        ) { bmp ->
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "♪",
+                                        color = Color.White.copy(alpha = 0.35f),
+                                        fontSize = 26.sp,
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                if (animatedArtworkEnabled && !squareVideoUrl.isNullOrBlank()) {
-                    SquareAnimatedArtworkPlayer(
-                        url = squareVideoUrl,
-                        isPlaying = mediaState.isPlaying,
-                        placeholder = staticContent,
-                    )
-                } else {
-                    staticContent()
+                    if (animatedArtworkEnabled && !squareVideoUrl.isNullOrBlank()) {
+                        SquareAnimatedArtworkPlayer(
+                            url = squareVideoUrl,
+                            isPlaying = mediaState.isPlaying,
+                            placeholder = staticContent,
+                        )
+                    } else {
+                        staticContent()
+                    }
                 }
             }
 

@@ -1,7 +1,6 @@
 package com.lyrq.app.ui
 
 import android.app.Activity
-import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.view.WindowManager
@@ -16,7 +15,6 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -42,6 +40,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,7 +49,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,8 +87,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -112,17 +118,8 @@ fun HomeScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    // Driven strictly by the in-app rotate button — ignores the phone's system rotation lock.
+    // Seamless in-app 90° CW stage morph — Activity stays locked portrait (zero OS rotation glitch!).
     var isLandscape by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isLandscape) {
-        val activity = context as? Activity ?: return@LaunchedEffect
-        activity.requestedOrientation = if (isLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
-    }
 
     val mediaState by MediaNotificationListener.mediaState.collectAsStateWithLifecycle()
 
@@ -469,8 +466,51 @@ fun HomeScreen() {
         MediaNotificationListener.seekTo(ms)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Shared ambient background behind both Home and transparent FullScreenArtwork
+    val fluidRotateEase = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)
+    val rotateProgress by animateFloatAsState(
+        targetValue = if (isLandscape) 1f else 0f,
+        animationSpec = tween(durationMillis = 520, easing = fluidRotateEase),
+        label = "stage_rotate",
+    )
+    val controlsProgress by animateFloatAsState(
+        targetValue = if (controlsVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (controlsVisible) 380 else 360, easing = fluidRotateEase),
+        label = "landscape_controls_progress",
+    )
+    val liveStatusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var savedStatusTop by remember { mutableStateOf(0.dp) }
+    if (liveStatusTop > 0.dp) savedStatusTop = liveStatusTop
+
+    val handleResync: () -> Boolean = {
+        registerInteraction()
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (nowMs - lastResyncAtMs < 400L) {
+            false
+        } else {
+            val live = MediaNotificationListener.readLivePosition()
+            if (live == null || kotlin.math.abs(live.positionMs - clock.positionMs) < 60L) {
+                false
+            } else {
+                lastResyncAtMs = nowMs
+                clock.forceSnap(
+                    positionMs = live.positionMs,
+                    isPlaying = live.isAdvancing,
+                    durationMs = live.durationMs,
+                    playbackRate = live.playbackRate,
+                    sampleTimeMs = live.sampleTimeMs,
+                )
+                visualPosMs = clock.positionMs
+                true
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val portW = maxWidth
+        val portH = maxHeight
+        val fgStrength = if (parallaxEnabled && !performanceMode) parallaxStrength.coerceIn(0f, 3f) else 0f
+
+        // Shared ambient background stays unrotated and unbroken across portrait <-> landscape
         BackgroundLayer(
             artwork = displayArtwork,
             style = bgStyle,
@@ -487,39 +527,225 @@ fun HomeScreen() {
             parallaxState = parallaxState,
         )
 
-        if (isLandscape) {
-            val handleResync: () -> Boolean = {
-                registerInteraction()
-                val nowMs = android.os.SystemClock.elapsedRealtime()
-                if (nowMs - lastResyncAtMs < 400L) {
-                    false
-                } else {
-                    val live = MediaNotificationListener.readLivePosition()
-                    if (live == null || kotlin.math.abs(live.positionMs - clock.positionMs) < 60L) {
-                        false
-                    } else {
-                        lastResyncAtMs = nowMs
-                        clock.forceSnap(
-                            positionMs = live.positionMs,
-                            isPlaying = live.isAdvancing,
-                            durationMs = live.durationMs,
-                            playbackRate = live.playbackRate,
-                            sampleTimeMs = live.sampleTimeMs,
-                        )
-                        visualPosMs = clock.positionMs
-                        true
-                    }
-                }
-            }
-            val fgStrength = if (parallaxEnabled && !performanceMode) parallaxStrength.coerceIn(0f, 3f) else 0f
+        // 1. Portrait UI layer (fades out cleanly before midpoint of 90° morph)
+        if (rotateProgress < 0.999f) {
+            val portAlpha = (1f - rotateProgress / 0.36f).coerceIn(0f, 1f)
+            val portScale = 1f - 0.04f * rotateProgress
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .displayCutoutPadding()
                     .graphicsLayer {
+                        alpha = portAlpha
+                        scaleX = portScale
+                        scaleY = portScale
+                    },
+            ) {
+                SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = showFullScreenArtwork && !mediaState.isEmpty,
+                        transitionSpec = {
+                            fadeIn(tween(460)) togetherWith fadeOut(tween(420))
+                        },
+                        label = "artwork_morph",
+                    ) { isFullScreen ->
+                        if (isFullScreen) {
+                            FullScreenArtwork(
+                                mediaState = mediaState,
+                                artwork = displayArtwork,
+                                tallVideoUrl = tallArtworkUrl,
+                                positionMs = visualPosMs,
+                                animatedEnabled = animatedArtworkEnabled && !performanceMode,
+                                showBgInFullScreen = showBgInFullScreen,
+                                onDismiss = { showFullScreenArtwork = false },
+                                onPlayPause = handlePlayPause,
+                                onNext = handleNext,
+                                onPrevious = handlePrevious,
+                                onSeekPreviewStart = handleSeekPreviewStart,
+                                onSeekPreview = handleSeekPreview,
+                                onSeekCommit = handleSeekCommit,
+                                sharedTransitionScope = this@SharedTransitionLayout,
+                                animatedVisibilityScope = this@AnimatedContent,
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(Unit) {
+                                        detectTapGestures { registerInteraction() }
+                                    },
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            if (fgStrength > 0f) {
+                                                val tx = parallaxState.tiltX.floatValue
+                                                val ty = parallaxState.tiltY.floatValue
+                                                translationX = tx * 28f * fgStrength
+                                                translationY = -ty * 20f * fgStrength
+                                                rotationY = tx * 4.2f * fgStrength
+                                                rotationX = ty * 3.2f * fgStrength
+                                                cameraDistance = 12f * density
+                                            }
+                                        },
+                                ) {
+                                    NowPlayingHeader(
+                                        mediaState = mediaState,
+                                        artwork = displayArtwork,
+                                        squareVideoUrl = squareArtworkUrl,
+                                        animatedArtworkEnabled = animatedArtworkEnabled && !performanceMode,
+                                        hideArtworkSlot = !mediaState.isEmpty && !showFullScreenArtwork,
+                                        onArtworkClick = { showFullScreenArtwork = true },
+                                        onSettingsClick = { showSettings = true },
+                                        onRotateClick = { isLandscape = true },
+                                        onNext = handleNext,
+                                        onPrevious = handlePrevious,
+                                        sharedTransitionScope = this@SharedTransitionLayout,
+                                        animatedVisibilityScope = this@AnimatedContent,
+                                    )
+
+                                    if (mediaState.isEmpty) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxWidth(),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(
+                                                    text = "♪",
+                                                    color = Color.White.copy(alpha = 0.22f),
+                                                    fontSize = 56.sp,
+                                                )
+                                                Spacer(modifier = Modifier.height(14.dp))
+                                                Text(
+                                                    text = "Waiting for music…",
+                                                    fontFamily = DisplayFont,
+                                                    color = Color.White.copy(alpha = 0.72f),
+                                                    fontSize = 18.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    text = "Play a song in any music app.",
+                                                    fontFamily = InterFont,
+                                                    color = Color.White.copy(alpha = 0.38f),
+                                                    fontSize = 13.sp,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        LyricsView(
+                                            trackKey = mediaState.trackKey,
+                                            lyricsData = lyricsData,
+                                            positionProvider = {
+                                                if (useLyricsOffset) {
+                                                    (visualPosMs + lyricsOffsetMs).coerceAtLeast(0L)
+                                                } else {
+                                                    visualPosMs
+                                                }
+                                            },
+                                            isLoading = lyricsLoading,
+                                            errorMessage = lyricsError,
+                                            controlsVisible = controlsVisible,
+                                            fontSizeSp = fontSizeSp,
+                                            romanizationEnabled = romanization,
+                                            performanceMode = performanceMode,
+                                            isAppStarted = isAppStarted,
+                                            hapticEnabled = hapticEnabled,
+                                            hapticIntensity = hapticIntensity,
+                                            wordToWordHapticsEnabled = wordToWordHaptics,
+                                            onSeekMs = { target ->
+                                                registerInteraction()
+                                                clock.beginSeek(target)
+                                                visualPosMs = clock.positionMs
+                                                MediaNotificationListener.seekTo(target)
+                                                scope.launch {
+                                                    delay(250L)
+                                                    MediaNotificationListener.refreshState()
+                                                }
+                                            },
+                                            onLyricsInteraction = {
+                                                useLyricsOffset = false
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxWidth(),
+                                        )
+                                    }
+                                }
+
+                                if (!mediaState.isEmpty && !showSettings) {
+                                    if (!controlsVisible) {
+                                        // Block bottom taps from reaching lyrics underneath while revealing controls
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth()
+                                                .height(175.dp)
+                                                .pointerInput(Unit) {
+                                                    detectTapGestures { registerInteraction() }
+                                                },
+                                        )
+                                    }
+                                    PlaybackControls(
+                                        positionProvider = { visualPosMs },
+                                        durationMs = mediaState.durationMs,
+                                        isPlaying = mediaState.isPlaying,
+                                        visible = controlsVisible,
+                                        activeProviderLabel = lyricsData?.sourceProvider,
+                                        onInteraction = { registerInteraction() },
+                                        onPlayPause = handlePlayPause,
+                                        onNext = handleNext,
+                                        onPrevious = handlePrevious,
+                                        onSeekCommit = handleSeekCommit,
+                                        onLyricsSwitchClick = {
+                                            registerInteraction()
+                                            switchStatusMsg = null
+                                            showLyricsSwitch = true
+                                        },
+                                        onResyncClick = handleResync,
+                                        modifier = Modifier.align(Alignment.BottomCenter),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Virtual 90° CW Landscape UI layer (sweeps in seamlessly with ZERO OS rotation glitch!)
+        val landPaneW = portH * 0.42f
+        val landInnerW = landPaneW - 26.dp
+        val landInnerH = portW - 20.dp
+        val landBigSize = minOf(landInnerW - 6.dp, landInnerH - 66.dp).coerceAtLeast(116.dp)
+        val landSmallSize = minOf(landInnerW - 8.dp, landInnerH - 182.dp).coerceAtLeast(98.dp)
+        val landArtSize = landBigSize + (landSmallSize - landBigSize) * controlsProgress
+        val landBigBlockH = landBigSize + 12.dp + 48.dp
+        val landSmallBlockH = landSmallSize + 10.dp + 48.dp + 124.dp
+        val landTopBigY = ((landInnerH - landBigBlockH) / 2f).coerceAtLeast(0.dp)
+        val landTopSmallY = ((landInnerH - landSmallBlockH) / 2f).coerceAtLeast(0.dp)
+        val landArtTopY = 10.dp + landTopBigY + (landTopSmallY - landTopBigY) * controlsProgress
+        val rightCutoutPad = maxOf(14.dp, savedStatusTop)
+
+        if (rotateProgress > 0.001f) {
+            val landAlpha = ((rotateProgress - 0.42f) / 0.42f).coerceIn(0f, 1f)
+            val landScale = 0.96f + 0.04f * landAlpha
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .requiredSize(width = portH, height = portW)
+                    .graphicsLayer {
+                        rotationZ = 90f
+                        alpha = landAlpha
+                        scaleX = landScale
+                        scaleY = landScale
                         if (fgStrength > 0f) {
-                            val tx = parallaxState.tiltX.floatValue
-                            val ty = parallaxState.tiltY.floatValue
+                            // Remap portrait sensor axes to +90° CW virtual landscape stage
+                            val tx = parallaxState.tiltY.floatValue
+                            val ty = -parallaxState.tiltX.floatValue
                             translationX = tx * 24f * fgStrength
                             translationY = -ty * 18f * fgStrength
                             rotationY = tx * 3.8f * fgStrength
@@ -564,6 +790,8 @@ fun HomeScreen() {
                             squareVideoUrl = squareArtworkUrl,
                             animatedArtworkEnabled = animatedArtworkEnabled && !performanceMode,
                             controlsVisible = controlsVisible,
+                            controlsProgress = controlsProgress,
+                            hideArtworkSlot = true,
                             positionProvider = { visualPosMs },
                             activeProviderLabel = lyricsData?.sourceProvider,
                             onToggleControls = {
@@ -625,7 +853,7 @@ fun HomeScreen() {
                             modifier = Modifier
                                 .weight(0.58f)
                                 .fillMaxHeight()
-                                .padding(start = 4.dp, end = 16.dp),
+                                .padding(start = 4.dp, end = rightCutoutPad),
                         )
                     }
                 }
@@ -634,7 +862,7 @@ fun HomeScreen() {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 12.dp, end = 14.dp),
+                        .padding(top = 12.dp, end = rightCutoutPad),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -669,205 +897,107 @@ fun HomeScreen() {
                     }
                 }
             }
-        } else SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-            AnimatedContent(
-                targetState = showFullScreenArtwork && !mediaState.isEmpty,
-                transitionSpec = {
-                    fadeIn(tween(460)) togetherWith fadeOut(tween(420))
-                },
-                label = "artwork_morph",
-            ) { isFullScreen ->
-                if (isFullScreen) {
-                    FullScreenArtwork(
-                        mediaState = mediaState,
-                        artwork = displayArtwork,
-                        tallVideoUrl = tallArtworkUrl,
-                        positionMs = visualPosMs,
-                        animatedEnabled = animatedArtworkEnabled && !performanceMode,
-                        showBgInFullScreen = showBgInFullScreen,
-                        onDismiss = { showFullScreenArtwork = false },
-                        onPlayPause = handlePlayPause,
-                        onNext = handleNext,
-                        onPrevious = handlePrevious,
-                        onSeekPreviewStart = handleSeekPreviewStart,
-                        onSeekPreview = handleSeekPreview,
-                        onSeekCommit = handleSeekCommit,
-                        sharedTransitionScope = this@SharedTransitionLayout,
-                        animatedVisibilityScope = this@AnimatedContent,
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                detectTapGestures { registerInteraction() }
-                            },
-                    ) {
-                        val fgStrength = if (parallaxEnabled && !performanceMode) parallaxStrength.coerceIn(0f, 3f) else 0f
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    if (fgStrength > 0f) {
-                                        val tx = parallaxState.tiltX.floatValue
-                                        val ty = parallaxState.tiltY.floatValue
-                                        translationX = tx * 28f * fgStrength
-                                        translationY = -ty * 20f * fgStrength
-                                        rotationY = tx * 4.2f * fgStrength
-                                        rotationX = ty * 3.2f * fgStrength
-                                        cameraDistance = 12f * density
-                                    }
-                                },
-                        ) {
-                            NowPlayingHeader(
-                                mediaState = mediaState,
-                                artwork = displayArtwork,
-                                squareVideoUrl = squareArtworkUrl,
-                                animatedArtworkEnabled = animatedArtworkEnabled && !performanceMode,
-                                onArtworkClick = { showFullScreenArtwork = true },
-                                onSettingsClick = { showSettings = true },
-                                onRotateClick = { isLandscape = true },
-                                onNext = handleNext,
-                                onPrevious = handlePrevious,
-                                sharedTransitionScope = this@SharedTransitionLayout,
-                                animatedVisibilityScope = this@AnimatedContent,
-                            )
+        }
 
-                            if (mediaState.isEmpty) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "♪",
-                                            color = Color.White.copy(alpha = 0.22f),
-                                            fontSize = 56.sp,
-                                        )
-                                        Spacer(modifier = Modifier.height(14.dp))
-                                        Text(
-                                            text = "Waiting for music…",
-                                            fontFamily = DisplayFont,
-                                            color = Color.White.copy(alpha = 0.72f),
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = "Play a song in any music app.",
-                                            fontFamily = InterFont,
-                                            color = Color.White.copy(alpha = 0.38f),
-                                            fontSize = 13.sp,
-                                            textAlign = TextAlign.Center,
-                                        )
-                                    }
-                                }
-                            } else {
-                                LyricsView(
-                                    trackKey = mediaState.trackKey,
-                                    lyricsData = lyricsData,
-                                    positionProvider = {
-                                        if (useLyricsOffset) {
-                                            (visualPosMs + lyricsOffsetMs).coerceAtLeast(0L)
-                                        } else {
-                                            visualPosMs
-                                        }
-                                    },
-                                    isLoading = lyricsLoading,
-                                    errorMessage = lyricsError,
-                                    controlsVisible = controlsVisible,
-                                    fontSizeSp = fontSizeSp,
-                                    romanizationEnabled = romanization,
-                                    performanceMode = performanceMode,
-                                    isAppStarted = isAppStarted,
-                                    hapticEnabled = hapticEnabled,
-                                    hapticIntensity = hapticIntensity,
-                                    wordToWordHapticsEnabled = wordToWordHaptics,
-                                    onSeekMs = { target ->
-                                        registerInteraction()
-                                        clock.beginSeek(target)
-                                        visualPosMs = clock.positionMs
-                                        MediaNotificationListener.seekTo(target)
-                                        scope.launch {
-                                            delay(250L)
-                                            MediaNotificationListener.refreshState()
-                                        }
-                                    },
-                                    onLyricsInteraction = {
-                                        useLyricsOffset = false
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
-                                )
-                            }
+        // 3. Single continuous Hero Artwork (glides, rotates 90°, subtle 3D flip swoosh, live square video never stops!)
+        if (!mediaState.isEmpty && !showFullScreenArtwork) {
+            val portSize = 136.dp
+            val portCx = 20.dp + portSize / 2f
+            val portCy = savedStatusTop + 12.dp + portSize / 2f
+
+            // Map landscape slot center back into unrotated portrait screen coordinates (+90° CW inverse)
+            val landCx = 14.dp + landInnerW / 2f
+            val landCy = landArtTopY + landArtSize / 2f
+            val landScreenCx = portW - landCy
+            val landScreenCy = landCx
+
+            val heroSize = portSize + (landArtSize - portSize) * rotateProgress
+            val heroCx = portCx + (landScreenCx - portCx) * rotateProgress
+            val heroCy = portCy + (landScreenCy - portCy) * rotateProgress
+            val flipWave = sin(rotateProgress * PI).toFloat()
+            val heroBmp = remember(displayArtwork) { displayArtwork?.asImageBitmap() }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .requiredSize(heroSize)
+                    .graphicsLayer {
+                        val half = heroSize.toPx() * 0.5f
+                        var tx = heroCx.toPx() - half
+                        var ty = heroCy.toPx() - half
+                        if (fgStrength > 0f) {
+                            tx += parallaxState.tiltX.floatValue * 24f * fgStrength
+                            ty -= parallaxState.tiltY.floatValue * 18f * fgStrength
                         }
-
-                        if (!mediaState.isEmpty && !showSettings) {
-                            if (!controlsVisible) {
-                                // Block bottom taps from reaching lyrics underneath while revealing controls
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(175.dp)
-                                        .pointerInput(Unit) {
-                                            detectTapGestures { registerInteraction() }
-                                        },
+                        translationX = tx
+                        translationY = ty
+                        rotationZ = 90f * rotateProgress
+                        rotationY = flipWave * 32f
+                        cameraDistance = 14f * density
+                        shadowElevation = (8f + flipWave * 18f + 10f * rotateProgress).dp.toPx()
+                        shape = RoundedCornerShape(6.dp)
+                        clip = true
+                    }
+                    .background(Color.White.copy(alpha = 0.08f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val staticHero: @Composable () -> Unit = {
+                    Crossfade(
+                        targetState = heroBmp,
+                        animationSpec = tween(durationMillis = 500),
+                        label = "hero_art_fade",
+                    ) { bmp ->
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "♪",
+                                    color = Color.White.copy(alpha = 0.30f),
+                                    fontSize = 36.sp,
                                 )
                             }
-                            PlaybackControls(
-                                positionProvider = { visualPosMs },
-                                durationMs = mediaState.durationMs,
-                                isPlaying = mediaState.isPlaying,
-                                visible = controlsVisible,
-                                activeProviderLabel = lyricsData?.sourceProvider,
-                                onInteraction = { registerInteraction() },
-                                onPlayPause = handlePlayPause,
-                                onNext = handleNext,
-                                onPrevious = handlePrevious,
-                                onSeekCommit = handleSeekCommit,
-                                onLyricsSwitchClick = {
-                                    registerInteraction()
-                                    switchStatusMsg = null
-                                    showLyricsSwitch = true
-                                },
-                                onResyncClick = {
-                                    registerInteraction()
-                                    val nowMs = android.os.SystemClock.elapsedRealtime()
-                                    // Spam-proof cooldown + smart drift check: skip if already near-perfect (<60ms).
-                                    if (nowMs - lastResyncAtMs < 400L) return@PlaybackControls false
-                                    val live = MediaNotificationListener.readLivePosition() ?: return@PlaybackControls false
-                                    val driftMs = kotlin.math.abs(live.positionMs - clock.positionMs)
-                                    if (driftMs < 60L) return@PlaybackControls false
-                                    lastResyncAtMs = nowMs
-                                    clock.forceSnap(
-                                        positionMs = live.positionMs,
-                                        isPlaying = live.isAdvancing,
-                                        durationMs = live.durationMs,
-                                        playbackRate = live.playbackRate,
-                                        sampleTimeMs = live.sampleTimeMs,
-                                    )
-                                    visualPosMs = clock.positionMs
-                                    true
-                                },
-                                modifier = Modifier.align(Alignment.BottomCenter),
-                            )
                         }
                     }
+                }
+
+                if (animatedArtworkEnabled && !performanceMode && !squareArtworkUrl.isNullOrBlank()) {
+                    SquareAnimatedArtworkPlayer(
+                        url = squareArtworkUrl,
+                        isPlaying = mediaState.isPlaying,
+                        placeholder = staticHero,
+                    )
+                } else {
+                    staticHero()
                 }
             }
         }
 
-        // Phase 5: Settings & Cache Overlay
-        AnimatedVisibility(
-            visible = showSettings,
-            enter = fadeIn(tween(220)) + slideInHorizontally(tween(280)) { it / 4 },
-            exit = fadeOut(tween(180)) + slideOutHorizontally(tween(240)) { it / 4 },
-        ) {
-            SettingsScreen(onBack = { showSettings = false })
+        // Phase 5: Settings & Cache Overlay (rotates cleanly to match virtual landscape stage!)
+        if (showSettings) {
+            Box(
+                modifier = if (isLandscape) {
+                    Modifier
+                        .align(Alignment.Center)
+                        .requiredSize(width = portH, height = portW)
+                        .graphicsLayer { rotationZ = 90f }
+                } else {
+                    Modifier.fillMaxSize()
+                },
+            ) {
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(tween(220)) + slideInHorizontally(tween(280)) { it / 4 },
+                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(240)) { it / 4 },
+                ) {
+                    SettingsScreen(onBack = { showSettings = false })
+                }
+            }
         }
 
         if (showLyricsSwitch && !mediaState.isEmpty) {
@@ -962,6 +1092,8 @@ private fun LandscapeLeftPane(
     squareVideoUrl: String?,
     animatedArtworkEnabled: Boolean,
     controlsVisible: Boolean,
+    controlsProgress: Float,
+    hideArtworkSlot: Boolean = false,
     positionProvider: () -> Long,
     activeProviderLabel: String?,
     onToggleControls: () -> Unit,
@@ -994,14 +1126,7 @@ private fun LandscapeLeftPane(
         val controlsReserve = 124.dp
         val bigSize = minOf(maxWidth - 6.dp, maxHeight - 66.dp).coerceAtLeast(116.dp)
         val smallSize = minOf(maxWidth - 8.dp, maxHeight - 182.dp).coerceAtLeast(98.dp)
-
-        // Smooth, fluid ease-in-out (soft start, velvety landing, zero bounce/overshoot)
-        val fluidEase = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)
-        val progress by animateFloatAsState(
-            targetValue = if (controlsVisible) 1f else 0f,
-            animationSpec = tween(durationMillis = if (controlsVisible) 380 else 360, easing = fluidEase),
-            label = "landscape_progress",
-        )
+        val progress = controlsProgress
         val artSize = bigSize + (smallSize - bigSize) * progress
         val metaGap = 12.dp - 2.dp * progress
         val bigBlockH = bigSize + 12.dp + metaReserve
@@ -1059,13 +1184,20 @@ private fun LandscapeLeftPane(
                         )
                     }
                     .graphicsLayer { translationX = swipeOffsetPx.value }
-                    .shadow(
-                        elevation = if (controlsVisible) 12.dp else 20.dp,
-                        shape = RoundedCornerShape(artCorner),
-                        clip = false,
+                    .then(
+                        if (hideArtworkSlot) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .shadow(
+                                    elevation = if (controlsVisible) 12.dp else 20.dp,
+                                    shape = RoundedCornerShape(artCorner),
+                                    clip = false,
+                                )
+                                .clip(RoundedCornerShape(artCorner))
+                                .background(Color.White.copy(alpha = 0.08f))
+                        },
                     )
-                    .clip(RoundedCornerShape(artCorner))
-                    .background(Color.White.copy(alpha = 0.08f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1073,39 +1205,41 @@ private fun LandscapeLeftPane(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                val staticContent: @Composable () -> Unit = {
-                    Crossfade(
-                        targetState = imageBitmap,
-                        animationSpec = tween(durationMillis = 500),
-                        label = "landscape_art_fade",
-                    ) { bmp ->
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "♪",
-                                    color = Color.White.copy(alpha = 0.30f),
-                                    fontSize = 44.sp,
+                if (!hideArtworkSlot) {
+                    val staticContent: @Composable () -> Unit = {
+                        Crossfade(
+                            targetState = imageBitmap,
+                            animationSpec = tween(durationMillis = 500),
+                            label = "landscape_art_fade",
+                        ) { bmp ->
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "♪",
+                                        color = Color.White.copy(alpha = 0.30f),
+                                        fontSize = 44.sp,
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                if (animatedArtworkEnabled && !squareVideoUrl.isNullOrBlank()) {
-                    SquareAnimatedArtworkPlayer(
-                        url = squareVideoUrl,
-                        isPlaying = mediaState.isPlaying,
-                        placeholder = staticContent,
-                    )
-                } else {
-                    staticContent()
+                    if (animatedArtworkEnabled && !squareVideoUrl.isNullOrBlank()) {
+                        SquareAnimatedArtworkPlayer(
+                            url = squareVideoUrl,
+                            isPlaying = mediaState.isPlaying,
+                            placeholder = staticContent,
+                        )
+                    } else {
+                        staticContent()
+                    }
                 }
             }
 

@@ -157,7 +157,7 @@ object TtmlConverters {
     private val kuwoTokenRegex = Regex("""<(-?\d+),(-?\d+)>([^<]*)""")
     private val kuwoClockRegex = Regex("""^\[(\d+):(\d+)(?:\.(\d+))?]""")
     private val creditLineRegex = Regex(
-        """^\s*(?:作词|作曲|编曲|制作人|混音|母带|录音|监制|出品|发行|词版权|曲版权|版权|词|曲|lyrics\s*by|composed\s*by|produced\s*by|written\s*by|arranged\s*by|mixed\s*by|mastered\s*by|writers?|lyricist|composer|producer|arranger|sample)\s*[:：]""",
+        """^\s*(?:作词|作曲|编曲|制作人|混音|母带|录音|监制|出品|发行|词版权|曲版权|版权|词|曲|(?:lyrics|composed|produced|written|arranged|mixed|mastered|music)(?:\s+by)?|writers?|lyricist|composer|producer|arranger|sample)\s*[:：]""",
         RegexOption.IGNORE_CASE,
     )
     private val sectionHeaderRegex = Regex(

@@ -6,6 +6,8 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,14 +15,16 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,20 +33,37 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyrq.app.core.MediaState
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -74,106 +95,216 @@ fun NowPlayingHeader(
         Modifier
     }
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
     ) {
-        // Artwork thumbnail (200% larger: 136dp + minimal 6dp corner curve + live square video!)
-        Box(
-            modifier = Modifier
-                .size(136.dp)
-                .then(artworkSharedMod)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color.White.copy(alpha = 0.1f))
-                .clickable(enabled = !mediaState.isEmpty, onClick = onArtworkClick),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            val staticContent: @Composable () -> Unit = {
-                Crossfade(
-                    targetState = imageBitmap,
-                    animationSpec = tween(durationMillis = 520),
-                    label = "header_art_fade",
-                ) { bmp ->
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "♪",
-                                color = Color.White.copy(alpha = 0.35f),
-                                fontSize = 26.sp,
+            // Artwork thumbnail (200% larger: 136dp + minimal 6dp corner curve + live square video!)
+            Box(
+                modifier = Modifier
+                    .size(136.dp)
+                    .then(artworkSharedMod)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = 0.1f))
+                    .clickable(enabled = !mediaState.isEmpty, onClick = onArtworkClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                val staticContent: @Composable () -> Unit = {
+                    Crossfade(
+                        targetState = imageBitmap,
+                        animationSpec = tween(durationMillis = 520),
+                        label = "header_art_fade",
+                    ) { bmp ->
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
                             )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "♪",
+                                    color = Color.White.copy(alpha = 0.35f),
+                                    fontSize = 26.sp,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (animatedArtworkEnabled && !squareVideoUrl.isNullOrBlank()) {
-                SquareAnimatedArtworkPlayer(
-                    url = squareVideoUrl,
-                    isPlaying = mediaState.isPlaying,
-                    placeholder = staticContent,
-                )
-            } else {
-                staticContent()
-            }
-        }
-
-        Spacer(modifier = Modifier.width(14.dp))
-
-        // Title + Artist
-        AnimatedContent(
-            targetState = mediaState.trackKey,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            modifier = Modifier.weight(1f),
-            label = "header_track",
-        ) { _ ->
-            Column {
-                Text(
-                    text = if (mediaState.isEmpty) "Lyrq" else mediaState.title,
-                    fontFamily = DisplayFont,
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                )
-                if (!mediaState.isEmpty && mediaState.artist.isNotBlank()) {
-                    Text(
-                        text = mediaState.artist,
-                        fontFamily = InterFont,
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                if (animatedArtworkEnabled && !squareVideoUrl.isNullOrBlank()) {
+                    SquareAnimatedArtworkPlayer(
+                        url = squareVideoUrl,
+                        isPlaying = mediaState.isPlaying,
+                        placeholder = staticContent,
                     )
+                } else {
+                    staticContent()
+                }
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            // Title + Artist use the full width freed up by moving the gear icon to the top-right corner
+            AnimatedContent(
+                targetState = mediaState.trackKey,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                modifier = Modifier.weight(1f),
+                label = "header_track",
+            ) { _ ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    FadingMarqueeText(
+                        text = if (mediaState.isEmpty) "Lyrq" else mediaState.title,
+                        style = TextStyle(
+                            fontFamily = DisplayFont,
+                            color = Color.White,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                    if (!mediaState.isEmpty && mediaState.artist.isNotBlank()) {
+                        FadingMarqueeText(
+                            text = mediaState.artist,
+                            style = TextStyle(
+                                fontFamily = InterFont,
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
-
-        // Settings gear button
+        // Settings gear anchored to the top-right corner, matching the soft glass controls style
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .align(Alignment.TopEnd)
+                .size(36.dp)
                 .clip(CircleShape)
+                .background(Color(0x2E000000))
+                .border(0.8.dp, Color(0x16FFFFFF), CircleShape)
                 .clickable(onClick = onSettingsClick),
             contentAlignment = Alignment.Center,
         ) {
             GearIcon(
-                color = Color.White.copy(alpha = 0.72f),
-                modifier = Modifier.size(22.dp),
+                color = Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Single-line text that scrolls smoothly in a seamless loop ONLY when wider than its container.
+ * Uses draw-phase Offscreen DstIn fade: crisp left edge while resting, soft fades on both edges while moving.
+ */
+@Composable
+private fun FadingMarqueeText(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+
+    val layoutResult = remember(text, style, density) {
+        textMeasurer.measure(
+            text = AnnotatedString(text),
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+    val textWidthPx = layoutResult.size.width
+    val overflows = containerWidthPx > 0 && textWidthPx > containerWidthPx
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { containerWidthPx = it.width },
+    ) {
+        if (!overflows) {
+            Text(
+                text = text,
+                style = style,
+                maxLines = 1,
+                softWrap = false,
+            )
+        } else {
+            val gapPx = with(density) { 44.dp.toPx() }
+            val cyclePx = textWidthPx + gapPx
+            val velocityPxPerSec = with(density) { 32.dp.toPx() }
+            val leftFadePx = with(density) { 14.dp.toPx() }
+            val rightFadePx = with(density) { 26.dp.toPx() }
+            val heightDp = with(density) { layoutResult.size.height.toDp() }
+            val offset = remember(text, cyclePx) { Animatable(0f) }
+
+            LaunchedEffect(text, cyclePx) {
+                offset.snapTo(0f)
+                val durationMs = ((cyclePx / velocityPxPerSec) * 1000f).toInt().coerceAtLeast(1000)
+                while (true) {
+                    delay(1600L)
+                    offset.animateTo(
+                        targetValue = cyclePx,
+                        animationSpec = tween(durationMillis = durationMs, easing = LinearEasing),
+                    )
+                    offset.snapTo(0f)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(heightDp)
+                    .clipToBounds()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        val shift = offset.value
+                        translate(left = -shift) {
+                            drawText(layoutResult)
+                        }
+                        translate(left = cyclePx - shift) {
+                            drawText(layoutResult)
+                        }
+
+                        val w = size.width
+                        if (w > 1f) {
+                            val distFromRest = minOf(shift, (cyclePx - shift).coerceAtLeast(0f))
+                            val activeLeft = distFromRest.coerceAtMost(leftFadePx).coerceAtMost(w * 0.25f)
+                            val activeRight = rightFadePx.coerceAtMost(w * 0.35f)
+                            val rightStop = (1f - activeRight / w).coerceIn(0f, 1f)
+                            val fadeBrush = if (activeLeft >= 1f) {
+                                val leftStop = (activeLeft / w).coerceIn(0f, rightStop)
+                                Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    leftStop to Color.Black,
+                                    rightStop to Color.Black,
+                                    1f to Color.Transparent,
+                                )
+                            } else {
+                                Brush.horizontalGradient(
+                                    0f to Color.Black,
+                                    rightStop to Color.Black,
+                                    1f to Color.Transparent,
+                                )
+                            }
+                            drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+                        }
+                    },
             )
         }
     }

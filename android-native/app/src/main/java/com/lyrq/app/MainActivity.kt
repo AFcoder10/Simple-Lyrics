@@ -1,5 +1,6 @@
 package com.lyrq.app
 
+import android.app.Activity
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.WindowManager
@@ -9,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lyrq.app.core.MediaNotificationListener
 import com.lyrq.app.data.SettingsStore
 import com.lyrq.app.ui.AnimatedArtworkPreloader
@@ -60,8 +63,19 @@ class MainActivity : ComponentActivity() {
 private fun LyrqRoot() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val keepScreenOn by SettingsStore.keepScreenOnEnabled.collectAsStateWithLifecycle()
     var hasPermission by remember {
         mutableStateOf(MediaNotificationListener.isPermissionGranted(context))
+    }
+
+    // Apply keep-screen-on across the entire Lyrq app (portrait, landscape, paused, settings)
+    LaunchedEffect(keepScreenOn) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        if (keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     DisposableEffect(lifecycleOwner, context) {

@@ -882,7 +882,7 @@ private fun ImmersiveSettingsPage() {
         SettingsCardGroup {
             SettingsToggleRow(
                 title = "Keep Screen Awake",
-                subtitle = "Prevent screen timeout while music is playing",
+                subtitle = "Prevent screen timeout while Lyrq is open",
                 icon = BadgeIcon.Sparkle,
                 iconColor = AccentAmber,
                 checked = keepScreenOn,

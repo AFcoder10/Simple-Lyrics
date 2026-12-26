@@ -66,10 +66,10 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Clean, normal pure-GPU glass palette (subtle translucent fill + crisp 1dp border, zero lag).
-private val GlassTintColor = Color(0x3D000000)
-private val GlassSheenColor = Color(0x14FFFFFF)
-private val GlassBorderColor = Color(0x2EFFFFFF)
+// Soft, delicate pure-GPU glass palette (subtle translucent fill + whisper-thin border).
+private val GlassTintColor = Color(0x2E000000)
+private val GlassSheenColor = Color(0x0BFFFFFF)
+private val GlassBorderColor = Color(0x16FFFFFF)
 
 private val SeekRestHeightDp = 10.5f
 private val SeekDragHeightDp = 17.0f
@@ -126,7 +126,7 @@ fun PlaybackControls(
                     .fillMaxWidth()
                     .height(64.dp)
                     .drawBehind {
-                        val strokePx = 1.dp.toPx()
+                        val strokePx = 0.85.dp.toPx()
                         val half = strokePx * 0.5f
                         val r = CornerRadius(size.height * 0.5f, size.height * 0.5f)
                         drawRoundRect(color = GlassTintColor, size = size, cornerRadius = r)
@@ -341,8 +341,8 @@ private fun LiquidGlassSeekBar(
                 }
             }
 
-            // Crisp 1dp glass border matching the pill below
-            val strokePx = 1.dp.toPx()
+            // Soft 0.85dp glass border matching the pill below
+            val strokePx = 0.85.dp.toPx()
             val halfStroke = strokePx * 0.5f
             drawRoundRect(
                 color = GlassBorderColor,

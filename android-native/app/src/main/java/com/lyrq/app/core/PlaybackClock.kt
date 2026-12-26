@@ -261,6 +261,33 @@ class PlaybackClock(
         lastNativePosUs = null
     }
 
+    /**
+     * Hard-snaps the clock directly to the latest native MediaSession report,
+     * bypassing noise tolerance, backward-wobble hold, soft damping, and pending seek gates.
+     */
+    fun forceSnap(
+        positionMs: Long,
+        isPlaying: Boolean,
+        durationMs: Long = 0L,
+        playbackRate: Float = 1f,
+        sampleTimeMs: Long = 0L,
+    ) {
+        var nativeUs = (positionMs + nativeLagMs).coerceAtLeast(0L) * 1_000L
+        val durUs = durationMs.coerceAtLeast(0L) * 1_000L
+        if (durUs > 0L && nativeUs > durUs) nativeUs = durUs
+        clearSeek()
+        wantedAdvancing = null
+        transportExpiresUs = 0L
+        previewing = false
+        durationUs = durUs
+        positionUs = nativeUs
+        anchorUs = nowUs
+        playing = isPlaying
+        rate = if (playbackRate > 0f && isPlaying) playbackRate else 1f
+        lastNativePosUs = if (sampleTimeMs > 0L) nativeUs else null
+        lastSampleTimeMs = sampleTimeMs
+    }
+
     fun reset() {
         positionUs = 0L
         anchorUs = nowUs

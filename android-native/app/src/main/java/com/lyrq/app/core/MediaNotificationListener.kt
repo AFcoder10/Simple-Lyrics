@@ -76,6 +76,15 @@ class MediaNotificationListener : NotificationListenerService() {
             )
         }
 
+        fun forceRefreshState() {
+            instance?.let { svc ->
+                svc.awaitingTrackReport = false
+                svc.pendingSeek = null
+                svc.mainHandler.removeCallbacks(svc.seekPollRunnable)
+                svc.publishState()
+            }
+        }
+
         fun refreshState() {
             instance?.publishState()
         }

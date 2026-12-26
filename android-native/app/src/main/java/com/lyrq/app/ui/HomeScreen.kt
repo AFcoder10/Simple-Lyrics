@@ -113,6 +113,7 @@ fun HomeScreen() {
     val clock = remember { PlaybackClock() }
     var visualPosMs by remember { mutableLongStateOf(0L) }
     var useLyricsOffset by remember { mutableStateOf(true) }
+    var forceResyncNext by remember { mutableStateOf(false) }
 
     var lyricsData by remember { mutableStateOf<LyricsData?>(null) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -226,14 +227,25 @@ fun HomeScreen() {
             squareArtworkUrl = null
         }
 
-        clock.sync(
-            positionMs = mediaState.positionMs,
-            isPlaying = mediaState.isAdvancing,
-            durationMs = mediaState.durationMs,
-            playbackRate = mediaState.playbackRate,
-            songChanged = songChanged,
-            sampleTimeMs = mediaState.positionUpdatedAtMs,
-        )
+        if (forceResyncNext) {
+            forceResyncNext = false
+            clock.forceSnap(
+                positionMs = mediaState.positionMs,
+                isPlaying = mediaState.isAdvancing,
+                durationMs = mediaState.durationMs,
+                playbackRate = mediaState.playbackRate,
+                sampleTimeMs = mediaState.positionUpdatedAtMs,
+            )
+        } else {
+            clock.sync(
+                positionMs = mediaState.positionMs,
+                isPlaying = mediaState.isAdvancing,
+                durationMs = mediaState.durationMs,
+                playbackRate = mediaState.playbackRate,
+                songChanged = songChanged,
+                sampleTimeMs = mediaState.positionUpdatedAtMs,
+            )
+        }
         visualPosMs = clock.positionMs
     }
 
@@ -542,8 +554,19 @@ fun HomeScreen() {
                                 },
                                 onResyncClick = {
                                     registerInteraction()
-                                    MediaNotificationListener.refreshState()
-                                    visualPosMs = clock.positionMs
+                                    forceResyncNext = true
+                                    MediaNotificationListener.forceRefreshState()
+                                    val fresh = MediaNotificationListener.mediaState.value
+                                    if (!fresh.isEmpty) {
+                                        clock.forceSnap(
+                                            positionMs = fresh.positionMs,
+                                            isPlaying = fresh.isAdvancing,
+                                            durationMs = fresh.durationMs,
+                                            playbackRate = fresh.playbackRate,
+                                            sampleTimeMs = fresh.positionUpdatedAtMs,
+                                        )
+                                        visualPosMs = clock.positionMs
+                                    }
                                 },
                                 modifier = Modifier.align(Alignment.BottomCenter),
                             )

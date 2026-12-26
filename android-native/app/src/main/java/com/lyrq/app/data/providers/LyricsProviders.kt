@@ -225,26 +225,48 @@ object LyricsProviders {
         val raw = ProviderHttp.getText(url) ?: return null
         val items = JSONObject(raw).optJSONObject("data")?.optJSONArray("items") ?: return null
         val nt = ProviderMatch.normalize(req.title)
+        val na = ProviderMatch.normalize(req.artist)
 
-        var chosenId: String? = null
+        val candidates = mutableListOf<Triple<Int, Int, String>>()
         for (i in 0 until items.length()) {
             val item = items.optJSONObject(i) ?: continue
             val titles = item.optJSONArray("musicNames") ?: continue
             val artists = item.optJSONArray("artistNames") ?: continue
-            val titleHit = (0 until titles.length()).any { ProviderMatch.normalize(titles.optString(it)) == nt }
-            val artistHit = (0 until artists.length()).any { ProviderMatch.sameArtist(artists.optString(it), req.artist) }
-            if (titleHit && artistHit) {
-                chosenId = item.opt("id")?.toString()
-                break
-            }
-        }
-        if (chosenId.isNullOrBlank()) return null
+            val albums = item.optJSONArray("albumNames")
+            val id = item.opt("id")?.toString()?.takeIf { it.isNotBlank() } ?: continue
 
-        val detailRaw = ProviderHttp.getText("https://api.amll.dev/v1/lyrics/get?id=${ProviderHttp.encode(chosenId)}") ?: return null
-        val data = JSONObject(detailRaw).optJSONObject("data") ?: JSONObject(detailRaw)
-        for (key in listOf("lyrics", "ttml", "content")) {
-            val v = data.optString(key)
-            if (v.contains("<tt", ignoreCase = true)) return v
+            val exactTitle = (0 until titles.length()).any { ProviderMatch.normalize(titles.optString(it)) == nt }
+            val fuzzyTitle = exactTitle || (0 until titles.length()).any { ProviderMatch.sameTitle(titles.optString(it), req.title) }
+            if (!fuzzyTitle) continue
+
+            val exactArtist = (0 until artists.length()).any { ProviderMatch.normalize(artists.optString(it)) == na }
+            val fuzzyArtist = exactArtist || (0 until artists.length()).any { ProviderMatch.sameArtist(artists.optString(it), req.artist) }
+            if (!fuzzyArtist) continue
+
+            val anyTitle = (0 until titles.length()).joinToString(" ") { titles.optString(it) }
+            val anyAlbum = if (albums != null) (0 until albums.length()).joinToString(" ") { albums.optString(it) } else ""
+            if (hasVersionMismatch(anyTitle, req.title) && !exactTitle) continue
+
+            val albumHit = !req.album.isNullOrBlank() && albums != null &&
+                (0 until albums.length()).any { ProviderMatch.sameTitle(albums.optString(it), req.album) }
+            val titleScore = if (exactTitle) 0 else 1
+            val metaScore = (if (exactArtist) 0 else 2) + (if (albumHit) 0 else 1)
+            candidates.add(Triple(titleScore, metaScore, id))
+        }
+        candidates.sortWith(compareBy({ it.first }, { it.second }))
+
+        for ((_, _, id) in candidates.take(3)) {
+            val detailRaw = ProviderHttp.getText("https://api.amll.dev/v1/lyrics/get?id=${ProviderHttp.encode(id)}") ?: continue
+            val data = runCatching {
+                val root = JSONObject(detailRaw)
+                root.optJSONObject("data") ?: root
+            }.getOrNull() ?: continue
+            for (key in listOf("lyrics", "ttml", "content")) {
+                val v = data.optString(key)
+                if (v.contains("<tt", ignoreCase = true)) {
+                    return TtmlConverters.appleTtmlNormalize(v)
+                }
+            }
         }
         return null
     }

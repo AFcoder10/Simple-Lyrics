@@ -304,8 +304,9 @@ object TtmlParser {
     }
 
     private fun parseTime(timeStr: String): Double {
-        if (timeStr.contains(':')) {
-            val parts = timeStr.split(':')
+        val s = timeStr.trim()
+        if (s.contains(':')) {
+            val parts = s.removeSuffix("s").split(':')
             return when (parts.size) {
                 2 -> (parts[0].toDoubleOrNull() ?: 0.0) * 60.0 + (parts[1].toDoubleOrNull() ?: 0.0)
                 3 -> (parts[0].toDoubleOrNull() ?: 0.0) * 3600.0 +
@@ -314,7 +315,13 @@ object TtmlParser {
                 else -> 0.0
             }
         }
-        return timeStr.toDoubleOrNull() ?: 0.0
+        return when {
+            s.endsWith("ms") -> (s.removeSuffix("ms").toDoubleOrNull() ?: 0.0) / 1000.0
+            s.endsWith("s") -> s.removeSuffix("s").toDoubleOrNull() ?: 0.0
+            s.endsWith("m") -> (s.removeSuffix("m").toDoubleOrNull() ?: 0.0) * 60.0
+            s.endsWith("h") -> (s.removeSuffix("h").toDoubleOrNull() ?: 0.0) * 3600.0
+            else -> s.toDoubleOrNull() ?: 0.0
+        }
     }
 
     private fun extractText(html: String): String =

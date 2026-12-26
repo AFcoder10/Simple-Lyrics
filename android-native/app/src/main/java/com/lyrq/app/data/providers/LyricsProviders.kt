@@ -486,6 +486,23 @@ object LyricsProviders {
     // 10. LRCLIB — Word / Line Lyricsfile YAML first, then LRC fallback (plain lyrics disallowed)
     private fun fetchLrclib(req: ProviderLookupRequest): String? {
         val headers = mapOf("User-Agent" to "Lyrq/1.0 (Android; com.lyrq.app)")
+
+        fun parseCandidate(root: JSONObject): String? {
+            if (!root.isNull("lyricsfile")) {
+                val yaml = root.optString("lyricsfile")
+                if (yaml.isNotBlank()) {
+                    TtmlConverters.lyricsfileToTtml(yaml, req.title, req.artist)?.let { return it }
+                }
+            }
+            if (!root.isNull("syncedLyrics")) {
+                val synced = root.optString("syncedLyrics")
+                if (synced.isNotBlank()) {
+                    return TtmlConverters.lrcToTtml(synced, req.title, req.artist)
+                }
+            }
+            return null
+        }
+
         val url = buildString {
             append("https://lrclib.net/api/get")
             append("?artist_name=").append(ProviderHttp.encode(req.artist))
@@ -493,19 +510,40 @@ object LyricsProviders {
             if (!req.album.isNullOrBlank()) append("&album_name=").append(ProviderHttp.encode(req.album))
             if (req.durationSec > 0) append("&duration=").append(req.durationSec)
         }
-        val raw = ProviderHttp.getText(url, headers) ?: return null
-        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        if (!root.isNull("lyricsfile")) {
-            val yaml = root.optString("lyricsfile")
-            if (yaml.isNotBlank()) {
-                TtmlConverters.lyricsfileToTtml(yaml, req.title, req.artist)?.let { return it }
+        ProviderHttp.getText(url, headers)
+            ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ?.let { parseCandidate(it) }
+            ?.let { return it }
+
+        // Fallback to /api/search when /api/get misses due to slight album/duration mismatch.
+        val searchUrl = "https://lrclib.net/api/search" +
+            "?track_name=${ProviderHttp.encode(req.title)}" +
+            "&artist_name=${ProviderHttp.encode(req.artist)}"
+        val arrRaw = ProviderHttp.getText(searchUrl, headers) ?: return null
+        val hits = runCatching { JSONArray(arrRaw) }.getOrNull() ?: return null
+        val ranked = mutableListOf<Triple<Int, Double, JSONObject>>()
+        for (i in 0 until hits.length()) {
+            val h = hits.optJSONObject(i) ?: continue
+            val t = h.optString("trackName").ifBlank { h.optString("name") }
+            val a = h.optString("artistName")
+            if (!ProviderMatch.sameTitle(t, req.title) || !ProviderMatch.sameArtist(a, req.artist)) continue
+            if (hasVersionMismatch(t, req.title)) continue
+            val dur = h.optDouble("duration", 0.0)
+            if (req.durationSec > 0 && dur > 0.0 && abs(dur - req.durationSec) > 6.0) continue
+            val diff = if (req.durationSec > 0 && dur > 0.0) abs(dur - req.durationSec) else 0.0
+            val lf = if (!h.isNull("lyricsfile")) h.optString("lyricsfile") else ""
+            val hasSynced = !h.isNull("syncedLyrics") && h.optString("syncedLyrics").isNotBlank()
+            val tier = when {
+                lf.contains("words:") -> 0
+                lf.isNotBlank() -> 1
+                hasSynced -> 2
+                else -> continue // Never accept plain-only results.
             }
+            ranked.add(Triple(tier, diff, h))
         }
-        if (!root.isNull("syncedLyrics")) {
-            val synced = root.optString("syncedLyrics")
-            if (synced.isNotBlank()) {
-                return TtmlConverters.lrcToTtml(synced, req.title, req.artist)
-            }
+        ranked.sortWith(compareBy({ it.first }, { it.second }))
+        for ((_, _, cand) in ranked.take(3)) {
+            parseCandidate(cand)?.let { return it }
         }
         return null
     }

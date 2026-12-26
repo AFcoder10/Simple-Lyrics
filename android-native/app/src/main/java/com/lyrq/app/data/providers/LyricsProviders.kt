@@ -63,7 +63,7 @@ object LyricsProviders {
     }
 
     private val versionMarkers = Regex(
-        """\b(remix|acoustic|live|instrumental|inst|karaoke|slowed|sped\s*up|nighttime|mixed|dj\s*mix|edit|demo|cover|version)\b""",
+        """(?:\b(?:remix|acoustic|live|instrumental|inst|karaoke|slowed|sped\s*up|nighttime|mixed|dj\s*mix|edit|demo|cover|version|revisited)\b|消音伴奏|伴奏)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -661,17 +661,29 @@ object LyricsProviders {
             ?: runCatching { JSONObject(raw.replace("'", "\"")).optJSONArray("abslist") }.getOrNull()
             ?: return null
 
-        var fallback: String? = null
-        var tries = 0
+        val nt = ProviderMatch.normalize(req.title)
+        val matched = mutableListOf<Triple<Int, Int, String>>()
         for (i in 0 until abslist.length()) {
-            if (tries >= 3) break
             val item = abslist.optJSONObject(i) ?: continue
             val name = item.optString("SONGNAME").ifBlank { item.optString("NAME") }.replace("&nbsp;", " ")
+            val artist = item.optString("ARTIST").replace("&nbsp;", " ")
             val dur = item.optString("DURATION").toIntOrNull() ?: 0
             val rawRid = item.optString("MUSICRID").ifBlank { item.optString("DC_TARGETID") }
             if (rawRid.isBlank()) continue
-            if (!ProviderMatch.sameTitle(name, req.title) || !ProviderMatch.durationMatches(dur, req.durationSec)) continue
-            tries++
+            if (!ProviderMatch.sameTitle(name, req.title)) continue
+            if (hasVersionMismatch(name, req.title)) continue
+            if (!ProviderMatch.durationMatches(dur, req.durationSec, toleranceSec = 6)) continue
+            val artistHit = ProviderMatch.sameArtist(artist, req.artist)
+            val exact = if (ProviderMatch.normalize(name) == nt) 0 else 1
+            val diff = if (req.durationSec > 0 && dur > 0) abs(dur - req.durationSec) else 0
+            // Allow artist alias mismatch (e.g. "Kanye West" <-> "Ye") only for exact multi-word titles within ±2s.
+            if (!artistHit && !(exact == 0 && diff <= 2 && nt.contains(' '))) continue
+            matched.add(Triple(if (artistHit) 0 else 1, exact * 100 + diff, rawRid))
+        }
+        matched.sortWith(compareBy({ it.first }, { it.second }))
+
+        var fallback: String? = null
+        for ((_, _, rawRid) in matched.take(3)) {
 
             val rid = if (rawRid.startsWith("MUSIC_")) rawRid else "MUSIC_$rawRid"
             val params = "user=12345,web,web,web&requester=localhost&req=1&rid=$rid&lrcx=1".toByteArray(Charsets.US_ASCII)

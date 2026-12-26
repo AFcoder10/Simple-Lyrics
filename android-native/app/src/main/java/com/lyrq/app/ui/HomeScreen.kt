@@ -616,7 +616,7 @@ fun HomeScreen() {
                             modifier = Modifier
                                 .weight(0.58f)
                                 .fillMaxHeight()
-                                .padding(start = 4.dp, end = 16.dp, top = 8.dp),
+                                .padding(start = 4.dp, end = 16.dp),
                         )
                     }
                 }

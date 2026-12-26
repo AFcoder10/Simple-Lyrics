@@ -511,10 +511,10 @@ fun LyricsView(
                 val h = size.height.coerceAtLeast(1f)
                 val topStop = topFadeStop
                 val fadeBrush = if (alwaysFadeBottom) {
-                    // Landscape (or no bottom controls): soft proportional top & bottom fade to transparent.
+                    // Landscape (or no bottom controls): soft proportional top & bottom fade touching both screen edges.
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        topStop to Color.White,
+                        0.10f to Color.White,
                         0.80f to Color.White,
                         1.0f to Color.Transparent,
                     )

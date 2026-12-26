@@ -483,7 +483,7 @@ object LyricsProviders {
         return fallback
     }
 
-    // 10. LRCLIB — last-resort Line LRC fallback (synced only; plain lyrics disallowed)
+    // 10. LRCLIB — Word / Line Lyricsfile YAML first, then LRC fallback (plain lyrics disallowed)
     private fun fetchLrclib(req: ProviderLookupRequest): String? {
         val headers = mapOf("User-Agent" to "Lyrq/1.0 (Android; com.lyrq.app)")
         val url = buildString {
@@ -495,6 +495,12 @@ object LyricsProviders {
         }
         val raw = ProviderHttp.getText(url, headers) ?: return null
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (!root.isNull("lyricsfile")) {
+            val yaml = root.optString("lyricsfile")
+            if (yaml.isNotBlank()) {
+                TtmlConverters.lyricsfileToTtml(yaml, req.title, req.artist)?.let { return it }
+            }
+        }
         if (!root.isNull("syncedLyrics")) {
             val synced = root.optString("syncedLyrics")
             if (synced.isNotBlank()) {

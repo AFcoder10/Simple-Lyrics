@@ -28,7 +28,7 @@ object LyricsProviderCatalog {
         LyricsProviderMeta("kugou", "KuGou", "Word KRC · Line LRC"),
         LyricsProviderMeta("qq_music", "QQ Music", "Word QRC · Line LRC"),
         LyricsProviderMeta("kuwo", "Kuwo", "Word LRCX · Line LRC"),
-        LyricsProviderMeta("lrclib", "LRCLIB", "Line LRC"),
+        LyricsProviderMeta("lrclib", "LRCLIB", "Word / Line YAML · LRC"),
     )
 
     private val byId = all.associateBy { it.id }
@@ -271,6 +271,392 @@ object TtmlConverters {
             """<p begin="${sec(start)}" end="${sec(end)}">${xml(text!!)}</p>"""
         }
         return wrapLineTtml(paragraphs)
+    }
+
+    private data class YamlWord(
+        var text: String = "",
+        var startMs: Long? = null,
+        var endMs: Long? = null,
+    )
+
+    private data class YamlLine(
+        var text: String = "",
+        var startMs: Long? = null,
+        var endMs: Long? = null,
+        var isBackground: Boolean = false,
+        var voice: String? = null,
+        val words: MutableList<YamlWord> = mutableListOf(),
+    )
+
+    private fun unescapeYamlScalar(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty() || s == "null" || s == "~") return ""
+        return when {
+            s.length >= 2 && s.startsWith('"') && s.endsWith('"') -> {
+                val inner = s.substring(1, s.length - 1)
+                val out = StringBuilder(inner.length)
+                var i = 0
+                while (i < inner.length) {
+                    val ch = inner[i]
+                    if (ch == '\\' && i + 1 < inner.length) {
+                        when (val next = inner[i + 1]) {
+                            '"' -> { out.append('"'); i += 2 }
+                            '\\' -> { out.append('\\'); i += 2 }
+                            'n' -> { out.append('\n'); i += 2 }
+                            'r' -> { out.append('\r'); i += 2 }
+                            't' -> { out.append('\t'); i += 2 }
+                            'u' -> {
+                                if (i + 5 < inner.length) {
+                                    val cp = inner.substring(i + 2, i + 6).toIntOrNull(16)
+                                    if (cp != null) {
+                                        out.append(cp.toChar())
+                                        i += 6
+                                        continue
+                                    }
+                                }
+                                out.append(next); i += 2
+                            }
+                            else -> { out.append(next); i += 2 }
+                        }
+                    } else {
+                        out.append(ch)
+                        i++
+                    }
+                }
+                out.toString()
+            }
+            s.length >= 2 && s.startsWith('\'') && s.endsWith('\'') -> {
+                s.substring(1, s.length - 1).replace("''", "'")
+            }
+            else -> s
+        }
+    }
+
+    private fun parseYamlFlowList(raw: String): List<String> {
+        val s = raw.trim()
+        if (s.startsWith('[') && s.endsWith(']')) {
+            val inner = s.substring(1, s.length - 1)
+            val result = mutableListOf<String>()
+            val cur = StringBuilder()
+            var inSingle = false
+            var inDouble = false
+            var i = 0
+            while (i < inner.length) {
+                val c = inner[i]
+                when {
+                    c == '\\' && inDouble && i + 1 < inner.length -> { cur.append(c).append(inner[i + 1]); i += 2; continue }
+                    c == '"' && !inSingle -> inDouble = !inDouble
+                    c == '\'' && !inDouble -> {
+                        if (inSingle && i + 1 < inner.length && inner[i + 1] == '\'') {
+                            cur.append("''"); i += 2; continue
+                        }
+                        inSingle = !inSingle
+                    }
+                    c == ',' && !inSingle && !inDouble -> {
+                        val v = unescapeYamlScalar(cur.toString()).trim()
+                        if (v.isNotEmpty()) result.add(v)
+                        cur.clear(); i++; continue
+                    }
+                }
+                cur.append(c)
+                i++
+            }
+            val last = unescapeYamlScalar(cur.toString()).trim()
+            if (last.isNotEmpty()) result.add(last)
+            return result
+        }
+        val single = unescapeYamlScalar(s).trim()
+        if (single.isEmpty()) return emptyList()
+        return if (single.contains(',')) single.split(',').map { it.trim() }.filter { it.isNotEmpty() } else listOf(single)
+    }
+
+    private fun parseYamlKeyValue(trimmed: String): Pair<String, String>? {
+        val colon = trimmed.indexOf(':')
+        if (colon <= 0) return null
+        val key = trimmed.substring(0, colon).trim()
+        if (key.isEmpty() || !key.all { it.isLetterOrDigit() || it == '_' || it == '-' }) return null
+        val value = trimmed.substring(colon + 1).trimStart()
+        return key to value
+    }
+
+    /**
+     * Parses LRCLIB Lyricsfile 1.0 YAML (word-synced or line-synced) directly into Apple-style TTML.
+     * Supports:
+     * - Full YAML quoting (double escapes, single '' escapes, unquoted scalars, trailing spaces)
+     * - Words with or without per-word end_ms (infers missing end_ms from next word or line end_ms)
+     * - Forward-compatible background flags (background/is_background/role/songPart),
+     *   duet voices (agent/voice/singer/part -> ttm:agent="v1|v2"), and metadata songwriters/writers
+     * - Strictly ignores plain: block and rejects instrumental/unknown-version files
+     */
+    fun lyricsfileToTtml(
+        yaml: String,
+        title: String? = null,
+        artist: String? = null,
+    ): String? {
+        val cleaned = yaml.removePrefix("\uFEFF")
+        if (cleaned.isBlank()) return null
+
+        var section = ""
+        var inSongwriters = false
+        var songwritersIndent = -1
+        var linesIndent = -1
+        var wordsIndent = -1
+        var instrumental = false
+        var globalOffsetMs = 0L
+        var versionSeen: String? = null
+
+        val songwriters = mutableListOf<String>()
+        val parsedLines = mutableListOf<YamlLine>()
+        var currentLine: YamlLine? = null
+        var currentWord: YamlWord? = null
+
+        fun flushWord() {
+            val w = currentWord ?: return
+            if (w.startMs != null && w.text.isNotEmpty()) {
+                currentLine?.words?.add(w)
+            }
+            currentWord = null
+        }
+
+        fun flushLine() {
+            flushWord()
+            val l = currentLine ?: return
+            if (l.startMs != null && (l.text.isNotBlank() || l.words.isNotEmpty())) {
+                parsedLines.add(l)
+            }
+            currentLine = null
+        }
+
+        for (rawLine in cleaned.lineSequence()) {
+            val noCr = rawLine.trimEnd('\r')
+            if (noCr.isBlank()) continue
+            val indent = noCr.indexOfFirst { it != ' ' && it != '\t' }
+            if (indent < 0) continue
+            val content = noCr.substring(indent)
+            if (content.startsWith('#')) continue
+
+            // Top-level keys reset active section cleanly.
+            if (indent == 0 && !content.startsWith('-')) {
+                val kv = parseYamlKeyValue(content) ?: continue
+                flushLine()
+                inSongwriters = false
+                wordsIndent = -1
+                when (kv.first) {
+                    "version" -> {
+                        versionSeen = unescapeYamlScalar(kv.second).trim()
+                        section = ""
+                    }
+                    "metadata" -> section = "metadata"
+                    "lines" -> {
+                        section = "lines"
+                        linesIndent = -1
+                    }
+                    "songwriters", "writers" -> {
+                        section = "songwriters"
+                        if (kv.second.isNotEmpty()) {
+                            songwriters.addAll(parseYamlFlowList(kv.second))
+                        } else {
+                            inSongwriters = true
+                            songwritersIndent = 0
+                        }
+                    }
+                    else -> section = "other" // Strictly stops before `plain:` or unknown blocks.
+                }
+                continue
+            }
+
+            if (section == "songwriters" || (section == "metadata" && inSongwriters)) {
+                if (content.startsWith("- ")) {
+                    val v = unescapeYamlScalar(content.substring(2)).trim()
+                    if (v.isNotEmpty()) songwriters.add(v)
+                    continue
+                } else if (indent <= songwritersIndent) {
+                    inSongwriters = false
+                }
+            }
+
+            when (section) {
+                "metadata" -> {
+                    val kv = parseYamlKeyValue(content) ?: continue
+                    when (kv.first) {
+                        "instrumental" -> instrumental = unescapeYamlScalar(kv.second).equals("true", ignoreCase = true)
+                        "offset_ms" -> globalOffsetMs = unescapeYamlScalar(kv.second).toLongOrNull() ?: 0L
+                        "songwriters", "writers" -> {
+                            if (kv.second.isNotEmpty()) {
+                                songwriters.addAll(parseYamlFlowList(kv.second))
+                            } else {
+                                inSongwriters = true
+                                songwritersIndent = indent
+                            }
+                        }
+                    }
+                }
+                "lines" -> {
+                    if (linesIndent < 0) linesIndent = indent
+
+                    // Leaving `words:` block if indentation drops below wordsIndent, or equals wordsIndent without a dash.
+                    if (wordsIndent >= 0 && (indent < wordsIndent || (indent == wordsIndent && !content.startsWith("- ")))) {
+                        flushWord()
+                        wordsIndent = -1
+                    }
+
+                    // New word item inside the current line's `words:` list (supports both same-indent and indented sequences).
+                    if (wordsIndent >= 0 && indent >= wordsIndent && content.startsWith("- ")) {
+                        val afterDash = content.removePrefix("- ").trimStart()
+                        flushWord()
+                        val w = YamlWord()
+                        currentWord = w
+                        if (afterDash.isNotEmpty()) {
+                            val kv = parseYamlKeyValue(afterDash)
+                            if (kv != null) applyYamlWordField(w, kv.first, kv.second)
+                        }
+                        continue
+                    }
+
+                    // Properties inside the current word
+                    val w = currentWord
+                    if (w != null && wordsIndent >= 0 && indent > wordsIndent) {
+                        val kv = parseYamlKeyValue(content) ?: continue
+                        applyYamlWordField(w, kv.first, kv.second)
+                        continue
+                    }
+
+                    // New line item under `lines:`
+                    if (indent <= linesIndent && content.startsWith("- ")) {
+                        val afterDash = content.removePrefix("- ").trimStart()
+                        flushLine()
+                        val l = YamlLine()
+                        currentLine = l
+                        if (afterDash.isNotEmpty()) {
+                            val kv = parseYamlKeyValue(afterDash)
+                            if (kv != null) applyYamlLineField(l, kv.first, kv.second)
+                        }
+                        continue
+                    }
+
+                    // Properties inside the current line
+                    val l = currentLine ?: continue
+                    val kv = parseYamlKeyValue(content) ?: continue
+                    if (kv.first == "words") {
+                        wordsIndent = indent
+                        continue
+                    }
+                    applyYamlLineField(l, kv.first, kv.second)
+                }
+            }
+        }
+        flushLine()
+
+        if (versionSeen != null && versionSeen != "1.0") return null
+        if (instrumental) return null
+        if (parsedLines.isEmpty()) return null
+
+        // Map distinct duet voice labels deterministically (first -> v1, second -> v2).
+        val voiceMap = linkedMapOf<String, String>()
+        var hasDuet = false
+        for (l in parsedLines) {
+            val rawVoice = l.voice?.trim()?.lowercase().orEmpty()
+            if (rawVoice.isEmpty()) continue
+            val mapped = when (rawVoice) {
+                "v1", "1", "left", "lead", "primary" -> "v1"
+                "v2", "2", "right", "secondary", "duet" -> "v2"
+                else -> voiceMap.getOrPut(rawVoice) { if (voiceMap.isEmpty()) "v1" else "v2" }
+            }
+            l.voice = mapped
+            if (mapped == "v2") hasDuet = true
+        }
+
+        val sorted = parsedLines.sortedBy { it.startMs ?: 0L }
+        val filtered = sorted.filterNot { line ->
+            val start = ((line.startMs ?: 0L) + globalOffsetMs).coerceAtLeast(0L)
+            val txt = line.text.ifBlank { line.words.joinToString("") { it.text } }
+            isCreditOrMetaLine(txt, start, title, artist)
+        }
+        if (filtered.isEmpty()) return null
+
+        val hasWords = filtered.any { it.words.isNotEmpty() }
+        val paragraphs = filtered.mapIndexed { idx, line ->
+            val start = ((line.startMs ?: 0L) + globalOffsetMs).coerceAtLeast(0L)
+            val inferredLineEnd = if (idx + 1 < filtered.size) {
+                val nextStart = ((filtered[idx + 1].startMs ?: start) + globalOffsetMs).coerceAtLeast(start)
+                maxOf(start + 200L, nextStart)
+            } else {
+                start + 4_000L
+            }
+            val rawEnd = line.endMs?.let { (it + globalOffsetMs).coerceAtLeast(start) }
+            val lineEnd = maxOf(start + 200L, rawEnd ?: inferredLineEnd)
+
+            val attrSb = StringBuilder()
+            attrSb.append("""begin="${sec(start)}" end="${sec(lineEnd)}"""")
+            if (line.voice != null && (hasDuet || line.voice == "v2")) {
+                attrSb.append(""" ttm:agent="${xml(line.voice!!)}"""")
+            }
+            if (line.isBackground) {
+                attrSb.append(""" ttm:role="x-bg" itunes:songPart="BackgroundVocals"""")
+            }
+
+            val body = if (line.words.isNotEmpty()) {
+                val wordList = line.words.sortedBy { it.startMs ?: 0L }
+                wordList.mapIndexedNotNull { wIdx, w ->
+                    val ws = ((w.startMs ?: start) + globalOffsetMs).coerceAtLeast(0L)
+                    val nextWs = if (wIdx + 1 < wordList.size) {
+                        ((wordList[wIdx + 1].startMs ?: ws) + globalOffsetMs).coerceAtLeast(ws)
+                    } else {
+                        lineEnd
+                    }
+                    val we = w.endMs?.let { (it + globalOffsetMs).coerceAtLeast(ws) } ?: nextWs
+                    formatSpan(ws, maxOf(ws + 50L, we), w.text)
+                }.joinToString("").ifBlank { xml(line.text.trim()) }
+            } else {
+                xml(line.text.trim())
+            }
+
+            """<p $attrSb>$body</p>"""
+        }
+
+        val timingAttr = if (hasWords) "word" else "line"
+        val head = if (songwriters.isNotEmpty()) {
+            val items = songwriters.distinct().joinToString("") { "<songwriter>${xml(it)}</songwriter>" }
+            """<head><metadata><iTunesMetadata><songwriters>$items</songwriters></iTunesMetadata></metadata></head>"""
+        } else {
+            ""
+        }
+        return """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="$timingAttr">$head<body><div>${paragraphs.joinToString("")}</div></body></tt>"""
+    }
+
+    private fun applyYamlWordField(w: YamlWord, key: String, rawValue: String) {
+        when (key) {
+            "text" -> w.text = unescapeYamlScalar(rawValue)
+            "start_ms" -> w.startMs = unescapeYamlScalar(rawValue).toLongOrNull()?.takeIf { it >= 0L }
+            "end_ms" -> w.endMs = unescapeYamlScalar(rawValue).toLongOrNull()?.takeIf { it >= 0L }
+        }
+    }
+
+    private fun applyYamlLineField(l: YamlLine, key: String, rawValue: String) {
+        when (key) {
+            "text" -> l.text = unescapeYamlScalar(rawValue)
+            "start_ms" -> l.startMs = unescapeYamlScalar(rawValue).toLongOrNull()?.takeIf { it >= 0L }
+            "end_ms" -> l.endMs = unescapeYamlScalar(rawValue).toLongOrNull()?.takeIf { it >= 0L }
+            "background", "is_background", "bg" -> {
+                l.isBackground = unescapeYamlScalar(rawValue).equals("true", ignoreCase = true)
+            }
+            "role" -> {
+                val role = unescapeYamlScalar(rawValue).lowercase()
+                if (role == "x-bg" || role == "bg" || role == "background") l.isBackground = true
+            }
+            "part", "songPart", "song_part" -> {
+                val part = unescapeYamlScalar(rawValue).lowercase()
+                if (part.contains("background") || part == "bg" || part == "x-bg") {
+                    l.isBackground = true
+                } else if (part.isNotBlank()) {
+                    l.voice = part
+                }
+            }
+            "agent", "voice", "singer" -> {
+                val v = unescapeYamlScalar(rawValue).trim()
+                if (v.isNotEmpty()) l.voice = v
+            }
+        }
     }
 
     fun plainToTtml(plain: String): String? {

@@ -33,6 +33,40 @@ object ArtworkRepository {
             size > MAX_MEMORY_ENTRIES
     }
 
+    /** Returns RAM/disk cached artwork immediately without touching the network. */
+    suspend fun getCachedInstant(
+        context: Context,
+        songName: String,
+        artistName: String,
+    ): ArtworkResult? {
+        var effectiveSong = songName.trim()
+        var effectiveArtist = artistName.trim()
+        if (effectiveSong.isEmpty() || effectiveSong == MediaState.NO_MEDIA_TITLE) return null
+        if (effectiveArtist.isEmpty()) {
+            val sep = effectiveSong.indexOf(" - ")
+            if (sep > 0 && sep + 3 < effectiveSong.length) {
+                effectiveArtist = effectiveSong.substring(0, sep).trim()
+                effectiveSong = effectiveSong.substring(sep + 3).trim()
+            }
+        }
+        if (effectiveSong.isEmpty() || effectiveArtist.isEmpty()) return null
+
+        val memKey = "${normalize(effectiveSong)}|${normalize(effectiveArtist)}"
+        synchronized(memoryCache) { memoryCache[memKey] }?.let { return it }
+
+        val diskKey = CacheManager.makeKey(effectiveSong, effectiveArtist)
+        val cachedDisk = CacheManager.readArtwork(context, diskKey) ?: return null
+        if (cachedDisk.largeBytes == null && cachedDisk.smallBytes == null) return null
+        return ArtworkResult(
+            largeBytes = cachedDisk.largeBytes,
+            smallBytes = cachedDisk.smallBytes,
+            tallMasterUrl = cachedDisk.tallMasterUrl,
+            squareMasterUrl = cachedDisk.squareMasterUrl,
+        ).also {
+            synchronized(memoryCache) { memoryCache[memKey] = it }
+        }
+    }
+
     suspend fun fetchArtwork(
         context: Context,
         songName: String,

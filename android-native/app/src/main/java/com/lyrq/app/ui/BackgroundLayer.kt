@@ -156,7 +156,7 @@ fun BackgroundLayer(
         val parallaxPx = if (parallaxEnabled && !performanceMode) 56f * parallaxStrength.coerceIn(0f, 3f) else 0f
         Crossfade(
             targetState = processedBitmap,
-            animationSpec = tween(durationMillis = 900),
+            animationSpec = tween(durationMillis = 500),
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {

@@ -71,8 +71,8 @@ private val GlassTintColor = Color(0x2E000000)
 private val GlassSheenColor = Color(0x0BFFFFFF)
 private val GlassBorderColor = Color(0x16FFFFFF)
 
-private val SeekRestHeightDp = 10.5f
-private val SeekDragHeightDp = 17.0f
+private val SeekRestHeightDp = 14.0f
+private val SeekDragHeightDp = 21.0f
 
 @Composable
 fun PlaybackControls(
@@ -254,7 +254,7 @@ private fun LiquidGlassSeekBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
+                .height(46.dp)
                 // Custom tap detector (matches spicylyrics/mobile) so animating controls never cancel taps.
                 .pointerInput(Unit) {
                     awaitEachGesture {

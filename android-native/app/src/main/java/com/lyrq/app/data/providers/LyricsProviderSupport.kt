@@ -185,7 +185,14 @@ object TtmlConverters {
             val nt = ProviderMatch.normalize(title)
             val na = ProviderMatch.normalize(artist)
             val lineNorm = ProviderMatch.normalize(trimmed)
+            val lineRawNorm = trimmed.lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]+"""), " ").trim()
             if (nt.isNotEmpty() && na.isNotEmpty() && lineNorm.contains(nt) && lineNorm.contains(na)) {
+                return true
+            }
+            // Catch provider intro banners where artist/title alias differs (e.g. "Father Stretch My Hands Pt. 1 - Ye (侃爷)" or "YOASOBI - アイドル (Idol)").
+            if (startMs <= 1_000L &&
+                ((nt.length >= 4 && lineRawNorm.contains(nt)) || (na.length >= 3 && lineRawNorm.contains(na)))
+            ) {
                 return true
             }
             if (nt.isEmpty() && na.isEmpty() && startMs == 0L) {

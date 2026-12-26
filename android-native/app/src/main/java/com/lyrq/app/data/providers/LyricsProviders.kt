@@ -63,7 +63,7 @@ object LyricsProviders {
     }
 
     private val versionMarkers = Regex(
-        """\b(remix|acoustic|live|instrumental|karaoke|slowed|sped\s*up|nighttime|mixed|dj\s*mix|edit|demo|cover|version)\b""",
+        """\b(remix|acoustic|live|instrumental|inst|karaoke|slowed|sped\s*up|nighttime|mixed|dj\s*mix|edit|demo|cover|version)\b""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -463,47 +463,79 @@ object LyricsProviders {
             "https://mobileservice.kugou.com/api/v3/search/song?format=json&keyword=${ProviderHttp.encode(kw)}&page=1&pagesize=8",
         ) ?: return null
         val songs = JSONObject(searchRaw).optJSONObject("data")?.optJSONArray("info") ?: return null
+        val nt = ProviderMatch.normalize(req.title)
 
+        data class SongCand(val artistRank: Int, val exactTitle: Int, val durDiff: Int, val dur: Int, val hash: String, val songName: String, val singerName: String)
+        val matchedSongs = mutableListOf<SongCand>()
         for (i in 0 until songs.length()) {
             val s = songs.optJSONObject(i) ?: continue
-            if (!ProviderMatch.sameTitle(s.optString("songname"), req.title)) continue
-            val dur = s.optInt("duration", req.durationSec)
-            if (!ProviderMatch.durationMatches(dur, req.durationSec)) continue
+            val songName = s.optString("songname")
+            val singerName = s.optString("singername")
             val hash = s.optString("hash")
-            if (hash.isBlank()) continue
+            if (hash.isBlank() || !ProviderMatch.sameTitle(songName, req.title)) continue
+            if (hasVersionMismatch(songName, req.title)) continue
+            val dur = s.optInt("duration", req.durationSec)
+            if (!ProviderMatch.durationMatches(dur, req.durationSec, toleranceSec = 8)) continue
+            val artistHit = ProviderMatch.sameArtist(singerName, req.artist)
+            val exact = if (ProviderMatch.normalize(songName) == nt) 0 else 1
+            val diff = if (req.durationSec > 0 && dur > 0) abs(dur - req.durationSec) else 0
+            // Allow artist alias mismatch (e.g. "Kanye West" <-> "Ye (侃爷)") only for exact multi-word titles within ±2s.
+            if (!artistHit && !(exact == 0 && diff <= 2 && nt.contains(' '))) continue
+            matchedSongs.add(SongCand(if (artistHit) 0 else 1, exact, diff, dur, hash, songName, singerName))
+        }
+        matchedSongs.sortWith(compareBy({ it.artistRank }, { it.exactTitle }, { it.durDiff }))
 
-            val candRaw = ProviderHttp.getText(
-                "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=${ProviderHttp.encode(kw)}&duration=${dur * 1000}&hash=$hash",
-            ) ?: continue
-            val cand = JSONObject(candRaw).optJSONArray("candidates")?.optJSONObject(0) ?: continue
-            val id = cand.optString("id")
-            val access = cand.optString("accesskey")
-            if (id.isBlank() || access.isBlank()) continue
-
-            val krcRaw = ProviderHttp.getText(
-                "https://lyrics.kugou.com/download?ver=1&client=pc&id=$id&accesskey=$access&fmt=krc&charset=utf8",
-            )
-            val krcEncoded = krcRaw?.let { JSONObject(it).optString("content") }.orEmpty()
-            if (krcEncoded.isNotBlank()) {
-                TtmlConverters.decodeKrc(krcEncoded)?.let { krc ->
-                    TtmlConverters.krcToTtml(krc, req.title, req.artist)
-                }?.let { return it }
+        var lrcFallback: String? = null
+        for (song in matchedSongs.take(2)) {
+            val candKw = if (song.singerName.isNotBlank() && song.songName.isNotBlank()) {
+                "${song.singerName} - ${song.songName}"
+            } else {
+                kw
             }
+            val candRaw = ProviderHttp.getText(
+                "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=${ProviderHttp.encode(candKw)}&duration=${song.dur * 1000}&hash=${song.hash}",
+            ) ?: continue
+            val candidates = JSONObject(candRaw).optJSONArray("candidates") ?: continue
+            val scoredCands = mutableListOf<Triple<Int, Int, JSONObject>>()
+            for (j in 0 until candidates.length()) {
+                val c = candidates.optJSONObject(j) ?: continue
+                if (c.optString("id").isBlank() || c.optString("accesskey").isBlank()) continue
+                val cDur = c.optInt("duration", 0)
+                val durDiff = if (req.durationSec > 0 && cDur > 0) abs(cDur - req.durationSec * 1000) else 0
+                val score = c.optInt("score", 0)
+                scoredCands.add(Triple(if (durDiff <= 4_000) 0 else 1, -score, c))
+            }
+            scoredCands.sortWith(compareBy({ it.first }, { it.second }))
 
-            val lrcRaw = ProviderHttp.getText(
-                "https://lyrics.kugou.com/download?ver=1&client=pc&id=$id&accesskey=$access&fmt=lrc&charset=utf8",
-            )
-            val lrcEncoded = lrcRaw?.let { JSONObject(it).optString("content") }.orEmpty()
-            if (lrcEncoded.isNotBlank()) {
-                val lrc = runCatching {
-                    String(Base64.getDecoder().decode(lrcEncoded), Charsets.UTF_8)
-                }.getOrNull()
-                if (!lrc.isNullOrBlank()) {
-                    TtmlConverters.lrcToTtml(lrc, req.title, req.artist)?.let { return it }
+            for ((_, _, cand) in scoredCands.take(3)) {
+                val id = cand.optString("id")
+                val access = cand.optString("accesskey")
+                val krcRaw = ProviderHttp.getText(
+                    "https://lyrics.kugou.com/download?ver=1&client=pc&id=$id&accesskey=$access&fmt=krc&charset=utf8",
+                )
+                val krcEncoded = krcRaw?.let { runCatching { JSONObject(it).optString("content") }.getOrNull() }.orEmpty()
+                if (krcEncoded.isNotBlank()) {
+                    TtmlConverters.decodeKrc(krcEncoded)?.let { krc ->
+                        TtmlConverters.krcToTtml(krc, req.title, req.artist)
+                    }?.let { return it }
+                }
+                if (lrcFallback == null) {
+                    val lrcRaw = ProviderHttp.getText(
+                        "https://lyrics.kugou.com/download?ver=1&client=pc&id=$id&accesskey=$access&fmt=lrc&charset=utf8",
+                    )
+                    val lrcEncoded = lrcRaw?.let { runCatching { JSONObject(it).optString("content") }.getOrNull() }.orEmpty()
+                    if (lrcEncoded.isNotBlank()) {
+                        val lrc = runCatching {
+                            String(Base64.getDecoder().decode(lrcEncoded), Charsets.UTF_8)
+                        }.getOrNull()
+                        if (!lrc.isNullOrBlank()) {
+                            lrcFallback = TtmlConverters.lrcToTtml(lrc, req.title, req.artist)
+                        }
+                    }
                 }
             }
         }
-        return null
+        return lrcFallback
     }
 
     // 8. QQ Music — smartbox fallback + QRC 3DES-ECB decryption -> TTML

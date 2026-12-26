@@ -619,13 +619,19 @@ fun LyricsView(
                 }
 
                 // Only blur while auto-scroll is active, and only AFTER a line ends or >0.4s ahead.
+                // Distance 3+ share a single 8dp ceiling so distant lines never churn blur radii on focus shifts.
                 val targetBlurDp = if (
                     autoScrollActive &&
                     !performanceMode &&
                     !isWithinSharpWindow &&
                     !isActive
                 ) {
-                    (distance * 2.5f).coerceIn(0f, 8f)
+                    when {
+                        distance <= 0 -> 0f
+                        distance == 1 -> 2.5f
+                        distance == 2 -> 5.0f
+                        else -> 8.0f
+                    }
                 } else {
                     0f
                 }
@@ -827,6 +833,8 @@ private fun LyricsLineItem(
 
     val interactionSource = remember { MutableInteractionSource() }
 
+    val useOuterLayerAlpha = timingType != LyricsTimingType.WORD || displayWords.isEmpty()
+
     Column(
         horizontalAlignment = if (isRight) Alignment.End else Alignment.Start,
         modifier = Modifier
@@ -836,6 +844,7 @@ private fun LyricsLineItem(
                 scaleX = scale
                 scaleY = scale
                 translationY = dominoOffsetProvider()
+                if (useOuterLayerAlpha) alpha = lineAlpha
                 transformOrigin = TransformOrigin(if (isRight) 1f else 0f, 0.5f)
                 clip = false
             }
@@ -972,7 +981,7 @@ private fun LyricsLineItem(
                 text = displayText,
                 style = TextStyle(
                     fontFamily = HeavyFont,
-                    color = Color.White.copy(alpha = lineAlpha),
+                    color = Color.White,
                     fontSize = effectiveSize.sp,
                     lineHeight = lineHeight.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -995,7 +1004,7 @@ private fun LyricsLineItem(
             Text(
                 text = displayText,
                 fontFamily = HeavyFont,
-                color = Color.White.copy(alpha = lineAlpha),
+                color = Color.White,
                 fontSize = effectiveSize.sp,
                 lineHeight = lineHeight.sp,
                 fontWeight = FontWeight.ExtraBold,

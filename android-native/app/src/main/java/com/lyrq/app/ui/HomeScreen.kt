@@ -966,9 +966,10 @@ fun HomeScreen() {
                     }
                 }
 
-                if (animatedArtworkEnabled && !performanceMode && !squareArtworkUrl.isNullOrBlank()) {
+                val sqUrl = squareArtworkUrl
+                if (animatedArtworkEnabled && !performanceMode && !sqUrl.isNullOrBlank()) {
                     SquareAnimatedArtworkPlayer(
-                        url = squareArtworkUrl,
+                        url = sqUrl,
                         isPlaying = mediaState.isPlaying,
                         placeholder = staticHero,
                     )

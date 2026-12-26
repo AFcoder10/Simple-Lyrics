@@ -2,7 +2,7 @@ package com.lyrq.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -95,12 +95,12 @@ fun PlaybackControls(
     AnimatedVisibility(
         visible = visible,
         enter = if (compact) {
-            fadeIn(tween(300, easing = LinearEasing))
+            fadeIn(tween(340, easing = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)))
         } else {
             fadeIn(tween(240)) + slideInVertically(tween(300)) { it / 5 }
         },
         exit = if (compact) {
-            fadeOut(tween(260, easing = LinearEasing))
+            fadeOut(tween(300, easing = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)))
         } else {
             fadeOut(tween(220)) + slideOutVertically(tween(240)) { it / 6 }
         },

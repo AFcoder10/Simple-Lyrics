@@ -12,6 +12,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -940,10 +941,11 @@ private fun LandscapeLeftPane(
         val bigSize = minOf(maxWidth - 6.dp, maxHeight - 66.dp).coerceAtLeast(116.dp)
         val smallSize = minOf(maxWidth - 8.dp, maxHeight - 182.dp).coerceAtLeast(98.dp)
 
-        // Single smooth linear progress (0 = big artwork/hidden controls, 1 = shrunk artwork/visible controls)
+        // Smooth, fluid ease-in-out (soft start, velvety landing, zero bounce/overshoot)
+        val fluidEase = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)
         val progress by animateFloatAsState(
             targetValue = if (controlsVisible) 1f else 0f,
-            animationSpec = tween(durationMillis = if (controlsVisible) 320 else 300, easing = LinearEasing),
+            animationSpec = tween(durationMillis = if (controlsVisible) 380 else 360, easing = fluidEase),
             label = "landscape_progress",
         )
         val artSize = bigSize + (smallSize - bigSize) * progress

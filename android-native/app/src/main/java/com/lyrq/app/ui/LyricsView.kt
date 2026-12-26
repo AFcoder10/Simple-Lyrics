@@ -770,7 +770,7 @@ private fun LyricsLineItem(
     val scale by animateFloatAsState(
         targetValue = targetScale,
         animationSpec = tween(
-            durationMillis = if (lineLit) 240 else 900,
+            durationMillis = if (lineLit) 360 else if (timingType == LyricsTimingType.LINE) 560 else 900,
             easing = CosineEaseInOut,
         ),
         label = "line_scale",
@@ -799,7 +799,8 @@ private fun LyricsLineItem(
         targetValue = targetAlpha,
         animationSpec = tween(
             durationMillis = when {
-                lineLit -> 240
+                lineLit -> 320
+                timingType == LyricsTimingType.LINE -> 560
                 line.isBackground && (phase == LinePhase.ACTIVE || bgPreActive) -> 320
                 else -> 900
             },
@@ -936,47 +937,64 @@ private fun LyricsLineItem(
                 }
             }
         } else if (timingType == LyricsTimingType.LINE) {
-            // Dedicated line-synced LRC renderer: smooth, fast glow + lift + alpha starting
-            // 0.20s early as the line scrolls up into focus.
+            // Dedicated line-synced LRC renderer: constant TextStyle (zero Shadow null-toggle rebuilds),
+            // GPU-only alpha glow overlay, and Offscreen texture strictly while active/transitioning
+            // (inside outer Column so Modifier.blur() stays unbounded — preserving the 7cfd7dc fix).
             val lineGlowAlpha by animateFloatAsState(
-                targetValue = if (lineLit) 0.30f else 0f,
+                targetValue = if (lineLit) 1f else 0f,
                 animationSpec = tween(
-                    durationMillis = if (lineLit) 240 else 480,
+                    durationMillis = if (lineLit) 360 else 560,
                     easing = CosineEaseInOut,
                 ),
                 label = "lrc_line_glow",
             )
-            val lineLift by animateFloatAsState(
-                targetValue = if (lineLit) -2.5f else 0f,
-                animationSpec = tween(
-                    durationMillis = if (lineLit) 240 else 480,
-                    easing = CosineEaseInOut,
-                ),
-                label = "lrc_line_lift",
-            )
-            Text(
-                text = displayText,
-                style = TextStyle(
+            val cacheTexture = lineLit || lineGlowAlpha > 0.005f ||
+                kotlin.math.abs(scale - targetScale) > 0.0005f ||
+                kotlin.math.abs(lineAlpha - targetAlpha) > 0.005f
+            val baseStyle = remember(effectiveSize, lineHeight) {
+                TextStyle(
                     fontFamily = HeavyFont,
-                    color = Color.White.copy(alpha = lineAlpha),
+                    color = Color.White,
                     fontSize = effectiveSize.sp,
                     lineHeight = lineHeight.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    shadow = if (lineGlowAlpha > 0.01f) {
-                        Shadow(
-                            color = Color.White.copy(alpha = lineGlowAlpha),
-                            offset = Offset.Zero,
-                            blurRadius = 18f,
-                        )
-                    } else {
-                        null
-                    },
-                ),
-                textAlign = if (isRight) TextAlign.End else TextAlign.Start,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { translationY = lineLift },
-            )
+                )
+            }
+            val align = if (isRight) TextAlign.End else TextAlign.Start
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (lineGlowAlpha > 0.005f) {
+                    Text(
+                        text = displayText,
+                        style = baseStyle.copy(
+                            color = Color.Transparent,
+                            shadow = Shadow(
+                                color = Color.White.copy(alpha = 0.30f),
+                                offset = Offset.Zero,
+                                blurRadius = 18f,
+                            ),
+                        ),
+                        textAlign = align,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = lineGlowAlpha },
+                    )
+                }
+                Text(
+                    text = displayText,
+                    style = baseStyle,
+                    textAlign = align,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = lineAlpha
+                            compositingStrategy = if (cacheTexture) {
+                                CompositingStrategy.Offscreen
+                            } else {
+                                CompositingStrategy.Auto
+                            }
+                        },
+                )
+            }
         } else {
             Text(
                 text = displayText,

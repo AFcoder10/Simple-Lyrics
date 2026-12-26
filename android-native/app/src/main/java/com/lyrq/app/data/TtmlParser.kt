@@ -235,7 +235,12 @@ object TtmlParser {
                 foreground.append(html, start, html.length)
                 break
             }
-            blocks.add(html.substring(start, end))
+            // Unwrap outer x-bg wrapper when it holds inner timed word spans; otherwise a timed
+            // wrapper's begin/end pairs with the first inner </span> and stretches word #1 across the whole line.
+            val bgInner = html.substring(openingEnd, end - 7)
+            blocks.add(
+                if (bgInner.contains("<span", ignoreCase = true)) bgInner else html.substring(start, end),
+            )
             cursor = end
         }
 

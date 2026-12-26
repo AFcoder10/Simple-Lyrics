@@ -33,22 +33,26 @@ object LyricsProviders {
         val raw = ProviderHttp.getText("https://lrc.red/search.json?q=$q") ?: return null
         val hits = JSONObject(raw).optJSONArray("hits") ?: return null
 
-        val matched = mutableListOf<Pair<Double, String>>()
+        val nt = ProviderMatch.normalize(req.title)
+        val matched = mutableListOf<Triple<Int, Double, String>>()
         for (i in 0 until hits.length()) {
             val h = hits.optJSONObject(i) ?: continue
             val title = h.optString("title")
             val artist = h.optString("artist")
+            val album = h.optString("album")
             val isrc = h.optString("isrc")
             if (isrc.isBlank()) continue
             if (!ProviderMatch.sameTitle(title, req.title) || !ProviderMatch.sameArtist(artist, req.artist)) continue
+            if (hasVersionMismatch("$title $album", "${req.title} ${req.album.orEmpty()}")) continue
             val dur = h.optDouble("duration", 0.0)
             val diff = if (req.durationSec > 0 && dur > 0.0) abs(dur - req.durationSec) else 0.0
-            if (req.durationSec > 0 && dur > 0.0 && diff > 10.0) continue
-            matched.add(diff to isrc)
+            if (req.durationSec > 0 && dur > 0.0 && diff > 8.0) continue
+            val exactTitle = if (ProviderMatch.normalize(title) == nt) 0 else 1
+            matched.add(Triple(exactTitle, diff, isrc))
         }
-        matched.sortBy { it.first }
+        matched.sortWith(compareBy({ it.first }, { it.second }))
 
-        for ((_, isrc) in matched.take(3)) {
+        for ((_, _, isrc) in matched.take(3)) {
             val songRaw = ProviderHttp.getText("https://lrc.red/s/$isrc.song.json") ?: continue
             val source = JSONObject(songRaw).optString("source")
             if (source.isNotBlank() && source.contains("<tt", ignoreCase = true)) {

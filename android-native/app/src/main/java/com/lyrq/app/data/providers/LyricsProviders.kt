@@ -82,9 +82,19 @@ object LyricsProviders {
         val raw = ProviderHttp.getText(url) ?: return null
         val root = JSONObject(raw)
 
-        // Guard against wrong version/remix matches of the same duration.
+        // Guard against wrong artist, wrong duration, or remix/live/cover matches.
         root.optJSONObject("track")?.let { track ->
-            val theirs = "${track.optString("title")} ${track.optString("album")}"
+            val trackTitle = track.optString("title")
+            val trackArtist = track.optString("artist")
+            val trackAlbum = track.optString("album")
+            val trackDur = track.optInt("duration", 0)
+            if (trackTitle.isNotBlank() && !ProviderMatch.sameTitle(trackTitle, req.title)) return null
+            if (!ProviderMatch.durationMatches(trackDur, req.durationSec, toleranceSec = 10)) return null
+            // Only enforce artist check when both strings use Latin chars so romanized CJK matches (e.g. 周杰伦 <-> Jay Chou) stay valid.
+            val bothLatin = trackArtist.any { it in 'a'..'z' || it in 'A'..'Z' } &&
+                req.artist.any { it in 'a'..'z' || it in 'A'..'Z' }
+            if (bothLatin && !ProviderMatch.sameArtist(trackArtist, req.artist)) return null
+            val theirs = "$trackTitle $trackAlbum"
             val ours = "${req.title} ${req.album.orEmpty()}"
             if (hasVersionMismatch(theirs, ours)) return null
         }

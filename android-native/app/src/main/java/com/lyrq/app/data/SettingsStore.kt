@@ -88,7 +88,7 @@ object SettingsStore {
         "lrclib",
     )
 
-    val defaultDisabledProviders: Set<String> = setOf("kuwo")
+    val defaultDisabledProviders: Set<String> = setOf("kuwo", "lrclib")
 
     private val _providerOrder = MutableStateFlow(defaultProviderOrder)
     val providerOrder: StateFlow<List<String>> = _providerOrder.asStateFlow()

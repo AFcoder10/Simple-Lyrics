@@ -12,7 +12,8 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -928,24 +929,37 @@ private fun LandscapeLeftPane(
 
     BoxWithConstraints(
         modifier = modifier
-            .padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
+            .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
             .pointerInput(Unit) {
                 detectTapGestures { currentOnToggle() }
             },
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopCenter,
     ) {
-        val bigSize = minOf(maxWidth - 16.dp, maxHeight - 82.dp).coerceAtLeast(110.dp)
-        val smallSize = minOf(maxWidth - 16.dp, maxHeight - 196.dp).coerceAtLeast(92.dp)
-        val artSize by animateDpAsState(
-            targetValue = if (controlsVisible) smallSize else bigSize,
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
-            label = "landscape_art_size",
+        val metaReserve = 48.dp
+        val controlsReserve = 124.dp
+        val bigSize = minOf(maxWidth - 6.dp, maxHeight - 66.dp).coerceAtLeast(116.dp)
+        val smallSize = minOf(maxWidth - 8.dp, maxHeight - 182.dp).coerceAtLeast(98.dp)
+
+        // Single smooth linear progress (0 = big artwork/hidden controls, 1 = shrunk artwork/visible controls)
+        val progress by animateFloatAsState(
+            targetValue = if (controlsVisible) 1f else 0f,
+            animationSpec = tween(durationMillis = if (controlsVisible) 320 else 300, easing = LinearEasing),
+            label = "landscape_progress",
         )
+        val artSize = bigSize + (smallSize - bigSize) * progress
+        val metaGap = 12.dp - 2.dp * progress
+        val bigBlockH = bigSize + 12.dp + metaReserve
+        val smallBlockH = smallSize + 10.dp + metaReserve + controlsReserve
+        val topBigY = ((maxHeight - bigBlockH) / 2f).coerceAtLeast(0.dp)
+        val topSmallY = ((maxHeight - smallBlockH) / 2f).coerceAtLeast(0.dp)
+        val blockTopY = topBigY + (topSmallY - topBigY) * progress
+        val artCorner = 6.dp // Match portrait NowPlayingHeader artwork curve exactly
 
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationY = blockTopY.toPx() },
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
             Box(
                 modifier = Modifier
@@ -991,10 +1005,10 @@ private fun LandscapeLeftPane(
                     .graphicsLayer { translationX = swipeOffsetPx.value }
                     .shadow(
                         elevation = if (controlsVisible) 12.dp else 20.dp,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(artCorner),
                         clip = false,
                     )
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(artCorner))
                     .background(Color.White.copy(alpha = 0.08f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -1039,7 +1053,7 @@ private fun LandscapeLeftPane(
                 }
             }
 
-            Spacer(modifier = Modifier.height(if (controlsVisible) 10.dp else 14.dp))
+            Spacer(modifier = Modifier.height(metaGap))
 
             AnimatedContent(
                 targetState = mediaState.trackKey,
@@ -1076,23 +1090,27 @@ private fun LandscapeLeftPane(
                     }
                 }
             }
-
-            PlaybackControls(
-                positionProvider = positionProvider,
-                durationMs = mediaState.durationMs,
-                isPlaying = mediaState.isPlaying,
-                visible = controlsVisible,
-                activeProviderLabel = activeProviderLabel,
-                onInteraction = onInteraction,
-                onPlayPause = onPlayPause,
-                onNext = onNext,
-                onPrevious = onPrevious,
-                onSeekCommit = onSeekCommit,
-                onLyricsSwitchClick = onLyricsSwitchClick,
-                onResyncClick = onResyncClick,
-                compact = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
+
+        // Pure linear fade in/out anchored below shrunk metadata — zero clipping edge, zero fade mask on visible controls.
+        PlaybackControls(
+            positionProvider = positionProvider,
+            durationMs = mediaState.durationMs,
+            isPlaying = mediaState.isPlaying,
+            visible = controlsVisible,
+            activeProviderLabel = activeProviderLabel,
+            onInteraction = onInteraction,
+            onPlayPause = onPlayPause,
+            onNext = onNext,
+            onPrevious = onPrevious,
+            onSeekCommit = onSeekCommit,
+            onLyricsSwitchClick = onLyricsSwitchClick,
+            onResyncClick = onResyncClick,
+            compact = true,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = 2.dp),
+        )
     }
 }

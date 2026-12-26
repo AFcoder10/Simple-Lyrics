@@ -2,13 +2,12 @@ package com.lyrq.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -96,12 +95,12 @@ fun PlaybackControls(
     AnimatedVisibility(
         visible = visible,
         enter = if (compact) {
-            fadeIn(tween(240)) + expandVertically(tween(280), expandFrom = Alignment.Top)
+            fadeIn(tween(300, easing = LinearEasing))
         } else {
             fadeIn(tween(240)) + slideInVertically(tween(300)) { it / 5 }
         },
         exit = if (compact) {
-            fadeOut(tween(200)) + shrinkVertically(tween(240), shrinkTowards = Alignment.Top)
+            fadeOut(tween(260, easing = LinearEasing))
         } else {
             fadeOut(tween(220)) + slideOutVertically(tween(240)) { it / 6 }
         },

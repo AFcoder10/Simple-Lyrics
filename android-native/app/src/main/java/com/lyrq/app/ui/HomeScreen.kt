@@ -113,7 +113,7 @@ fun HomeScreen() {
     val clock = remember { PlaybackClock() }
     var visualPosMs by remember { mutableLongStateOf(0L) }
     var useLyricsOffset by remember { mutableStateOf(true) }
-    var forceResyncNext by remember { mutableStateOf(false) }
+    var lastResyncAtMs by remember { mutableLongStateOf(0L) }
 
     var lyricsData by remember { mutableStateOf<LyricsData?>(null) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -227,25 +227,14 @@ fun HomeScreen() {
             squareArtworkUrl = null
         }
 
-        if (forceResyncNext) {
-            forceResyncNext = false
-            clock.forceSnap(
-                positionMs = mediaState.positionMs,
-                isPlaying = mediaState.isAdvancing,
-                durationMs = mediaState.durationMs,
-                playbackRate = mediaState.playbackRate,
-                sampleTimeMs = mediaState.positionUpdatedAtMs,
-            )
-        } else {
-            clock.sync(
-                positionMs = mediaState.positionMs,
-                isPlaying = mediaState.isAdvancing,
-                durationMs = mediaState.durationMs,
-                playbackRate = mediaState.playbackRate,
-                songChanged = songChanged,
-                sampleTimeMs = mediaState.positionUpdatedAtMs,
-            )
-        }
+        clock.sync(
+            positionMs = mediaState.positionMs,
+            isPlaying = mediaState.isAdvancing,
+            durationMs = mediaState.durationMs,
+            playbackRate = mediaState.playbackRate,
+            songChanged = songChanged,
+            sampleTimeMs = mediaState.positionUpdatedAtMs,
+        )
         visualPosMs = clock.positionMs
     }
 
@@ -263,10 +252,33 @@ fun HomeScreen() {
         }
     }
 
-    // Instant disk-cache hit on track change; 600ms debounce only for network fetch/upgrade.
+    // Instant RAM/disk-cache hit on track change for BOTH lyrics and artwork; 600ms debounce only for network fetch.
     LaunchedEffect(mediaState.trackKey) {
         if (mediaState.isEmpty || !hasStableIdentity(mediaState)) return@LaunchedEffect
         val targetKey = mediaState.trackKey
+        var appliedArtworkKey: String? = null
+
+        // Immediately load cached artwork (RAM -> disk) in parallel with cached lyrics (zero 600ms wait!).
+        val instantArtJob = launch {
+            val cachedArt = withContext(Dispatchers.IO) {
+                ArtworkRepository.getCachedInstant(context, mediaState.title, mediaState.artist)
+            }
+            if (currentTrackKey == targetKey && cachedArt != null) {
+                val decoded = cachedArt.largeBytes?.let { bytes ->
+                    withContext(Dispatchers.Default) {
+                        decodeSampledBitmap(bytes, maxDimPx = 1080)
+                    }
+                }
+                if (currentTrackKey == targetKey) {
+                    if (decoded != null) {
+                        fetchedArtwork = decoded
+                        appliedArtworkKey = targetKey
+                    }
+                    tallArtworkUrl = cachedArt.tallMasterUrl?.ifBlank { null }
+                    squareArtworkUrl = cachedArt.squareMasterUrl?.ifBlank { null }
+                }
+            }
+        }
 
         // Show cached lyrics immediately without waiting 600ms.
         val cachedInstant = withContext(Dispatchers.IO) {
@@ -289,6 +301,7 @@ fun HomeScreen() {
         }
 
         delay(600L)
+        instantArtJob.join()
 
         launch {
             val art = ArtworkRepository.fetchArtwork(
@@ -305,13 +318,17 @@ fun HomeScreen() {
                 },
             )
             if (currentTrackKey == targetKey && art != null) {
-                val decoded = art.largeBytes?.let { bytes ->
-                    withContext(Dispatchers.Default) {
-                        decodeSampledBitmap(bytes, maxDimPx = 1080)
+                if (appliedArtworkKey != targetKey) {
+                    val decoded = art.largeBytes?.let { bytes ->
+                        withContext(Dispatchers.Default) {
+                            decodeSampledBitmap(bytes, maxDimPx = 1080)
+                        }
+                    }
+                    if (currentTrackKey == targetKey && decoded != null) {
+                        fetchedArtwork = decoded
                     }
                 }
                 if (currentTrackKey == targetKey) {
-                    if (decoded != null) fetchedArtwork = decoded
                     tallArtworkUrl = art.tallMasterUrl?.ifBlank { null }
                     squareArtworkUrl = art.squareMasterUrl?.ifBlank { null }
                 }
@@ -554,19 +571,22 @@ fun HomeScreen() {
                                 },
                                 onResyncClick = {
                                     registerInteraction()
-                                    forceResyncNext = true
-                                    MediaNotificationListener.forceRefreshState()
-                                    val fresh = MediaNotificationListener.mediaState.value
-                                    if (!fresh.isEmpty) {
-                                        clock.forceSnap(
-                                            positionMs = fresh.positionMs,
-                                            isPlaying = fresh.isAdvancing,
-                                            durationMs = fresh.durationMs,
-                                            playbackRate = fresh.playbackRate,
-                                            sampleTimeMs = fresh.positionUpdatedAtMs,
-                                        )
-                                        visualPosMs = clock.positionMs
-                                    }
+                                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                                    // Spam-proof cooldown + smart drift check: skip if already near-perfect (<60ms).
+                                    if (nowMs - lastResyncAtMs < 400L) return@PlaybackControls false
+                                    val live = MediaNotificationListener.readLivePosition() ?: return@PlaybackControls false
+                                    val driftMs = kotlin.math.abs(live.positionMs - clock.positionMs)
+                                    if (driftMs < 60L) return@PlaybackControls false
+                                    lastResyncAtMs = nowMs
+                                    clock.forceSnap(
+                                        positionMs = live.positionMs,
+                                        isPlaying = live.isAdvancing,
+                                        durationMs = live.durationMs,
+                                        playbackRate = live.playbackRate,
+                                        sampleTimeMs = live.sampleTimeMs,
+                                    )
+                                    visualPosMs = clock.positionMs
+                                    true
                                 },
                                 modifier = Modifier.align(Alignment.BottomCenter),
                             )

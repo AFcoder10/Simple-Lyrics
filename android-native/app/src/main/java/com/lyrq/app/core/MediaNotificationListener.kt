@@ -76,6 +76,36 @@ class MediaNotificationListener : NotificationListenerService() {
             )
         }
 
+        /**
+         * Reads the player's current live extrapolated playback time directly from the attached
+         * MediaController without triggering state broadcasts or clearing pending commands.
+         * Returns (positionMs, isAdvancing, durationMs, playbackRate, sampleTimeMs) or null.
+         */
+        fun readLivePosition(): LivePositionSample? {
+            val svc = instance ?: return null
+            val ctrl = svc.activeController ?: return null
+            val st = ctrl.playbackState ?: return null
+            val rawPos = st.position
+            if (rawPos < 0L) return null
+            val now = SystemClock.elapsedRealtime()
+            val speed = st.playbackSpeed
+            val advancing = st.state == PlaybackState.STATE_PLAYING && speed != 0f
+            val pos = if (advancing && st.lastPositionUpdateTime > 0L) {
+                rawPos + ((now - st.lastPositionUpdateTime).coerceAtLeast(0L) * speed).toLong()
+            } else {
+                rawPos
+            }
+            val duration = (ctrl.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
+            val clamped = if (duration > 0L) pos.coerceIn(0L, duration) else pos.coerceAtLeast(0L)
+            return LivePositionSample(
+                positionMs = clamped,
+                isAdvancing = advancing,
+                durationMs = duration,
+                playbackRate = speed,
+                sampleTimeMs = now,
+            )
+        }
+
         fun forceRefreshState() {
             instance?.let { svc ->
                 svc.awaitingTrackReport = false
@@ -117,6 +147,14 @@ class MediaNotificationListener : NotificationListenerService() {
             instance?.performSkipToQueueItem(id)
         }
     }
+
+    data class LivePositionSample(
+        val positionMs: Long,
+        val isAdvancing: Boolean,
+        val durationMs: Long,
+        val playbackRate: Float,
+        val sampleTimeMs: Long,
+    )
 
     private data class PendingSeek(
         val targetMs: Long,

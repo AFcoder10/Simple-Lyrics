@@ -87,7 +87,7 @@ fun PlaybackControls(
     onPrevious: () -> Unit,
     onSeekCommit: (Long) -> Unit,
     onLyricsSwitchClick: (() -> Unit)? = null,
-    onResyncClick: (() -> Unit)? = null,
+    onResyncClick: (() -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
@@ -656,7 +656,7 @@ private fun SwapGlyph() {
 
 @Composable
 private fun ResyncPillButton(
-    onClick: () -> Unit,
+    onClick: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -664,11 +664,12 @@ private fun ResyncPillButton(
 
     PillIconButton(
         onClick = {
-            scope.launch {
-                spin.snapTo(0f)
-                spin.animateTo(360f, spring(dampingRatio = 0.72f, stiffness = 260f))
+            if (onClick()) {
+                scope.launch {
+                    spin.snapTo(0f)
+                    spin.animateTo(360f, spring(dampingRatio = 0.72f, stiffness = 260f))
+                }
             }
-            onClick()
         },
         modifier = modifier,
         extraRotationDeg = spin.value,

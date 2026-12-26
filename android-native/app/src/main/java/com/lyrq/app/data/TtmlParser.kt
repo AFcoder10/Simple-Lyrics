@@ -6,6 +6,7 @@ import com.lyrq.app.core.LyricsLine
 import com.lyrq.app.core.LyricsLineAlignment
 import com.lyrq.app.core.LyricsTimingType
 import com.lyrq.app.core.LyricsWord
+import com.lyrq.app.data.providers.TtmlConverters
 
 /**
  * Parses Apple Music TTML (word-timed, line-timed, or static) into [LyricsData].
@@ -40,7 +41,7 @@ object TtmlParser {
                 for (match in untimedParagraphRegex.findAll(ttml)) {
                     val fullTag = match.groupValues[0]
                     val text = extractText(match.groupValues[1]).trim()
-                    if (text.isEmpty()) continue
+                    if (text.isEmpty() || TtmlConverters.isCreditOrMetaLine(text)) continue
                     val key = extractAttribute(fullTag, "itunes:key")
                     val transliterated = key?.let { translitMap[it] }
                     lines.add(
@@ -173,7 +174,7 @@ object TtmlParser {
         if (isBackground || (text.startsWith("(") && text.endsWith(")"))) {
             text = text.replace("(", "").replace(")", "").trim()
         }
-        if (text.isEmpty()) return
+        if (text.isEmpty() || (!isBackground && TtmlConverters.isCreditOrMetaLine(text))) return
 
         var trueBegin = begin
         var trueEnd = end

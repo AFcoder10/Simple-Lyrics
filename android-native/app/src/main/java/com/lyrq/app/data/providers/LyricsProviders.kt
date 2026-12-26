@@ -63,7 +63,7 @@ object LyricsProviders {
     }
 
     private val versionMarkers = Regex(
-        """\b(remix|acoustic|live|instrumental|karaoke|slowed|sped\s*up|nighttime|edit|demo|cover|version)\b""",
+        """\b(remix|acoustic|live|instrumental|karaoke|slowed|sped\s*up|nighttime|mixed|dj\s*mix|edit|demo|cover|version)\b""",
         RegexOption.IGNORE_CASE,
     )
 

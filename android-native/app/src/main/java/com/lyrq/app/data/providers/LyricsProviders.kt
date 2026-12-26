@@ -119,11 +119,23 @@ object LyricsProviders {
             { (it * 1_000.0).toLong() }
         }
 
+        val isDeezer = root.optJSONObject("meta")
+            ?.optJSONObject("source")
+            ?.optString("id")
+            .equals("deezer", ignoreCase = true)
+
         val wordParagraphs = mutableListOf<String>()
         for (i in 0 until lines.length()) {
             val l = lines.optJSONObject(i) ?: continue
             val words = l.optJSONArray("words") ?: continue
             if (words.length() == 0) continue
+            val nextLineStartMs = if (i + 1 < lines.length()) {
+                val nl = lines.optJSONObject(i + 1)
+                if (nl != null && !nl.isNull("start")) toMs(nl.optDouble("start")) else null
+            } else {
+                null
+            }
+            val lineEndHint = if (!l.isNull("end")) toMs(l.optDouble("end")) else 0L
             val spans = mutableListOf<String>()
             val lineTextBuf = StringBuilder()
             var firstStart = Long.MIN_VALUE
@@ -133,7 +145,35 @@ object LyricsProviders {
                 val text = w.optString("text")
                 if (text.isEmpty() || w.isNull("start") || w.isNull("end")) continue
                 val ws = toMs(w.optDouble("start"))
-                val we = toMs(w.optDouble("end"))
+                val rawWe = toMs(w.optDouble("end"))
+                val we = if (isDeezer) {
+                    // Deezer keeps accurate word onsets but clips word ends early (p25=88ms vs Apple 242ms).
+                    // Extend clipped ends cleanly across micro-gaps while preserving genuine pauses (>380ms).
+                    val coreLen = text.count { it.isLetterOrDigit() }
+                    val nextWs = if (j + 1 < words.length()) {
+                        words.optJSONObject(j + 1)
+                            ?.takeIf { !it.isNull("start") }
+                            ?.let { toMs(it.optDouble("start")) }
+                    } else {
+                        null
+                    }
+                    if (nextWs != null && nextWs > ws) {
+                        val gapAfter = (nextWs - rawWe).coerceAtLeast(0L)
+                        if (gapAfter <= 380L) {
+                            maxOf(rawWe, nextWs)
+                        } else {
+                            val natMs = (coreLen * 65L + 160L).coerceIn(240L, 520L)
+                            minOf(nextWs, maxOf(rawWe, ws + natMs))
+                        }
+                    } else {
+                        val natLastMs = (coreLen * 85L + 260L).coerceIn(320L, 1_100L)
+                        val ceiling = nextLineStartMs?.takeIf { it > ws }?.let { minOf(it, maxOf(lineEndHint, ws + natLastMs)) }
+                            ?: maxOf(lineEndHint, ws + natLastMs)
+                        maxOf(rawWe, minOf(ceiling, ws + natLastMs))
+                    }
+                } else {
+                    rawWe
+                }
                 // Preserve exact trailing whitespace inside LRCMux words; add space only if missing between words.
                 val needsSpace = j + 1 < words.length() && text.lastOrNull()?.isWhitespace() == false &&
                     words.optJSONObject(j + 1)?.optString("text")?.firstOrNull()?.let { it.isWhitespace() || it in ",.!?;:)]}" } == false
@@ -147,7 +187,7 @@ object LyricsProviders {
             if (spans.isEmpty()) continue
             val ps = if (!l.isNull("start")) toMs(l.optDouble("start")).coerceAtLeast(0L) else firstStart.coerceAtLeast(0L)
             val rawPe = if (!l.isNull("end")) toMs(l.optDouble("end")) else lastEnd
-            val pe = maxOf(rawPe, ps + 50L)
+            val pe = maxOf(rawPe, lastEnd, ps + 50L)
             if (TtmlConverters.isCreditOrMetaLine(lineTextBuf.toString(), ps, req.title, req.artist)) continue
             wordParagraphs.add("""<p begin="${TtmlConverters.sec(ps)}" end="${TtmlConverters.sec(pe)}">${spans.joinToString("")}</p>""")
         }

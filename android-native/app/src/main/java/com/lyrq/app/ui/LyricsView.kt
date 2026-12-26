@@ -1079,25 +1079,37 @@ private fun WaveKaraokeWord(
                     )
                 }
 
+                val letterMidFill = letterProgress > 0.001f && letterProgress < 0.999f
+                val letterColor = when {
+                    letterMidFill || letterProgress >= 0.999f -> Color.White
+                    else -> Color.White.copy(alpha = inactiveAlpha)
+                }
+
                 Text(
                     text = ch,
                     style = TextStyle(
                         fontFamily = HeavyFont,
-                        color = Color.White,
+                        color = letterColor,
                         fontSize = fontSizeSp.sp,
                         lineHeight = lineHeightSp.sp,
                         fontWeight = FontWeight.ExtraBold,
                     ),
                     modifier = Modifier
                         .graphicsLayer {
-                            compositingStrategy = CompositingStrategy.Offscreen
+                            compositingStrategy = if (letterMidFill) {
+                                CompositingStrategy.Offscreen
+                            } else {
+                                CompositingStrategy.Auto
+                            }
                         }
                         .drawWithContent {
                             drawContent()
-                            drawRect(
-                                brush = flutterFillBrush(letterProgress, inactiveAlpha),
-                                blendMode = BlendMode.SrcIn,
-                            )
+                            if (letterMidFill) {
+                                drawRect(
+                                    brush = flutterFillBrush(letterProgress, inactiveAlpha),
+                                    blendMode = BlendMode.SrcIn,
+                                )
+                            }
                         },
                 )
             }
@@ -1159,25 +1171,37 @@ private fun KaraokeWord(
             )
         }
 
+        val wordMidFill = progress > 0.001f && progress < 0.999f
+        val wordColor = when {
+            wordMidFill || progress >= 0.999f -> Color.White
+            else -> Color.White.copy(alpha = inactiveAlpha)
+        }
+
         Text(
             text = text,
             style = TextStyle(
                 fontFamily = HeavyFont,
-                color = Color.White,
+                color = wordColor,
                 fontSize = fontSizeSp.sp,
                 lineHeight = lineHeightSp.sp,
                 fontWeight = FontWeight.ExtraBold,
             ),
             modifier = Modifier
                 .graphicsLayer {
-                    compositingStrategy = CompositingStrategy.Offscreen
+                    compositingStrategy = if (wordMidFill) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
                 }
                 .drawWithContent {
                     drawContent()
-                    drawRect(
-                        brush = flutterFillBrush(progress, inactiveAlpha),
-                        blendMode = BlendMode.SrcIn,
-                    )
+                    if (wordMidFill) {
+                        drawRect(
+                            brush = flutterFillBrush(progress, inactiveAlpha),
+                            blendMode = BlendMode.SrcIn,
+                        )
+                    }
                 },
         )
     }

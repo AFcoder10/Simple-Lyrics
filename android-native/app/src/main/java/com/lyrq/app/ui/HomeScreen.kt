@@ -866,6 +866,7 @@ fun HomeScreen() {
                     Box(
                         modifier = Modifier
                             .size(44.dp)
+                            .clip(CircleShape)
                             .clickable { isLandscape = false },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -887,6 +888,7 @@ fun HomeScreen() {
                     Box(
                         modifier = Modifier
                             .size(44.dp)
+                            .clip(CircleShape)
                             .clickable { showSettings = true },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -927,6 +929,7 @@ fun HomeScreen() {
             val heroBmp = remember(displayArtwork) { displayArtwork?.asImageBitmap() }
             val heroScale = (heroSize / landBigSize).coerceAtLeast(0.1f)
 
+            val haptics = LocalHapticFeedback.current
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -950,6 +953,39 @@ fun HomeScreen() {
                         shape = RoundedCornerShape(6.dp)
                         clip = true
                     }
+                    .pointerInput(isLandscape) {
+                        var totalDrag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDrag += dragAmount
+                            },
+                            onDragEnd = {
+                                when {
+                                    totalDrag < -110f -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        handleNext()
+                                    }
+                                    totalDrag > 110f -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        handlePrevious()
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            if (isLandscape) {
+                                if (controlsVisible) controlsVisible = false else registerInteraction()
+                            } else {
+                                showFullScreenArtwork = true
+                            }
+                        },
+                    )
                     .background(Color.White.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -991,26 +1027,21 @@ fun HomeScreen() {
             }
         }
 
-        // Phase 5: Settings & Cache Overlay (rotates cleanly to match virtual landscape stage!)
-        if (showSettings) {
-            Box(
-                modifier = if (isLandscape) {
-                    Modifier
-                        .align(Alignment.Center)
-                        .requiredSize(width = portH, height = portW)
-                        .graphicsLayer { rotationZ = 90f }
-                } else {
-                    Modifier.fillMaxSize()
-                },
-            ) {
-                AnimatedVisibility(
-                    visible = true,
-                    enter = fadeIn(tween(220)) + slideInHorizontally(tween(280)) { it / 4 },
-                    exit = fadeOut(tween(180)) + slideOutHorizontally(tween(240)) { it / 4 },
-                ) {
-                    SettingsScreen(onBack = { showSettings = false })
-                }
-            }
+        // Phase 5: Settings & Cache Overlay (smooth open/close transition in both portrait & virtual landscape!)
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = fadeIn(tween(240)) + slideInHorizontally(tween(300)) { it / 4 },
+            exit = fadeOut(tween(200)) + slideOutHorizontally(tween(260)) { it / 4 },
+            modifier = if (isLandscape) {
+                Modifier
+                    .align(Alignment.Center)
+                    .requiredSize(width = portH, height = portW)
+                    .graphicsLayer { rotationZ = 90f }
+            } else {
+                Modifier.fillMaxSize()
+            },
+        ) {
+            SettingsScreen(onBack = { showSettings = false })
         }
 
         if (showLyricsSwitch && !mediaState.isEmpty) {

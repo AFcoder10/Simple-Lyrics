@@ -121,7 +121,12 @@ fun SquareAnimatedArtworkPlayer(
     Box(modifier = modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
-                TextureView(ctx).also { tv -> player.setVideoTextureView(tv) }
+                TextureView(ctx).apply {
+                    isClickable = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    player.setVideoTextureView(this)
+                }
             },
             update = { tv -> player.setVideoTextureView(tv) },
             onRelease = { tv -> player.clearVideoTextureView(tv) },

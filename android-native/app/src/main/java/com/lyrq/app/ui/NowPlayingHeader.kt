@@ -124,6 +124,45 @@ fun NowPlayingHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .pointerInput(mediaState.isEmpty) {
+                    if (mediaState.isEmpty) return@pointerInput
+                    var totalDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            totalDrag += dragAmount
+                            val visual = (totalDrag * 0.32f).coerceIn(-68f, 68f)
+                            scope.launch { swipeOffsetPx.snapTo(visual) }
+                        },
+                        onDragEnd = {
+                            when {
+                                totalDrag < -110f -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentOnNext()
+                                }
+                                totalDrag > 110f -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentOnPrevious()
+                                }
+                            }
+                            scope.launch {
+                                swipeOffsetPx.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                swipeOffsetPx.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                                )
+                            }
+                        },
+                    )
+                }
                 .graphicsLayer { translationX = swipeOffsetPx.value },
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -132,45 +171,6 @@ fun NowPlayingHeader(
                 modifier = Modifier
                     .size(136.dp)
                     .then(artworkSharedMod)
-                    .pointerInput(mediaState.isEmpty) {
-                        if (mediaState.isEmpty) return@pointerInput
-                        var totalDrag = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { totalDrag = 0f },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                totalDrag += dragAmount
-                                val visual = (totalDrag * 0.32f).coerceIn(-68f, 68f)
-                                scope.launch { swipeOffsetPx.snapTo(visual) }
-                            },
-                            onDragEnd = {
-                                when {
-                                    totalDrag < -110f -> {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        currentOnNext()
-                                    }
-                                    totalDrag > 110f -> {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        currentOnPrevious()
-                                    }
-                                }
-                                scope.launch {
-                                    swipeOffsetPx.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
-                                    )
-                                }
-                            },
-                            onDragCancel = {
-                                scope.launch {
-                                    swipeOffsetPx.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
-                                    )
-                                }
-                            },
-                        )
-                    }
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (hideArtworkSlot) Color.Transparent else Color.White.copy(alpha = 0.1f))
                     .clickable(enabled = !mediaState.isEmpty, onClick = onArtworkClick),
@@ -260,6 +260,7 @@ fun NowPlayingHeader(
             Box(
                 modifier = Modifier
                     .size(44.dp)
+                    .clip(CircleShape)
                     .clickable(onClick = onRotateClick),
                 contentAlignment = Alignment.Center,
             ) {
@@ -281,6 +282,7 @@ fun NowPlayingHeader(
             Box(
                 modifier = Modifier
                     .size(44.dp)
+                    .clip(CircleShape)
                     .clickable(onClick = onSettingsClick),
                 contentAlignment = Alignment.Center,
             ) {

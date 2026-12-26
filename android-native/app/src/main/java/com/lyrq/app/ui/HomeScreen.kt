@@ -525,21 +525,25 @@ fun HomeScreen() {
                                 )
                             }
                             PlaybackControls(
-                                positionMs = visualPosMs,
+                                positionProvider = { visualPosMs },
                                 durationMs = mediaState.durationMs,
                                 isPlaying = mediaState.isPlaying,
                                 visible = controlsVisible,
+                                activeProviderLabel = lyricsData?.sourceProvider,
                                 onInteraction = { registerInteraction() },
                                 onPlayPause = handlePlayPause,
                                 onNext = handleNext,
                                 onPrevious = handlePrevious,
-                                onSeekPreviewStart = handleSeekPreviewStart,
-                                onSeekPreview = handleSeekPreview,
                                 onSeekCommit = handleSeekCommit,
                                 onLyricsSwitchClick = {
                                     registerInteraction()
                                     switchStatusMsg = null
                                     showLyricsSwitch = true
+                                },
+                                onResyncClick = {
+                                    registerInteraction()
+                                    MediaNotificationListener.refreshState()
+                                    visualPosMs = clock.positionMs
                                 },
                                 modifier = Modifier.align(Alignment.BottomCenter),
                             )

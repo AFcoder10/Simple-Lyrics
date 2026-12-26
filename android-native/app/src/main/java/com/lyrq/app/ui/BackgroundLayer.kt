@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,17 @@ import kotlin.random.Random
  * - Mathematical zero-gap cover bounds so corners can never enter the viewport
  * - 900ms crossfade + exact Flutter top/bottom contrast vignette
  */
+/** Holds filtered tilt values read strictly inside graphicsLayer for zero recomposition. */
+class ParallaxState {
+    val tiltX = mutableFloatStateOf(0f)
+    val tiltY = mutableFloatStateOf(0f)
+
+    fun reset() {
+        tiltX.floatValue = 0f
+        tiltY.floatValue = 0f
+    }
+}
+
 @Composable
 fun BackgroundLayer(
     artwork: Bitmap?,
@@ -65,47 +77,63 @@ fun BackgroundLayer(
     performanceMode: Boolean,
     isPlaying: Boolean,
     isAppActive: Boolean = true,
-    onTiltChanged: ((Float, Float) -> Unit)? = null,
+    parallaxState: ParallaxState? = null,
     modifier: Modifier = Modifier,
 ) {
     var processedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var bgScrimAlpha by remember { mutableStateOf(0f) }
     val driftState = remember { BackgroundDriftState3() }
     val grainShader = remember { buildGrainNoiseShader(256) }
-    var tiltX by remember { mutableStateOf(0f) }
-    var tiltY by remember { mutableStateOf(0f) }
+    val internalParallax = remember { ParallaxState() }
+    val activeParallax = parallaxState ?: internalParallax
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.DisposableEffect(parallaxEnabled, performanceMode) {
-        if (!parallaxEnabled || performanceMode) {
-            tiltX = 0f
-            tiltY = 0f
-            onTiltChanged?.invoke(0f, 0f)
+    androidx.compose.runtime.DisposableEffect(parallaxEnabled, performanceMode, isAppActive, activeParallax) {
+        if (!parallaxEnabled || performanceMode || !isAppActive) {
+            activeParallax.reset()
             return@DisposableEffect onDispose {}
         }
         val sensorManager = context.getSystemService(android.content.Context.SENSOR_SERVICE) as? android.hardware.SensorManager
-        val sensor = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY)
-            ?: sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+        val gravitySensor = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY)
+        val sensor = gravitySensor ?: sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+        val isRawAccel = gravitySensor == null
+        var gravX = 0f
+        var gravY = 0f
+        var gravInit = false
         var baseX: Float? = null
         var baseY: Float? = null
         val listener = object : android.hardware.SensorEventListener {
             override fun onSensorChanged(event: android.hardware.SensorEvent) {
-                val gx = event.values[0]
-                val gy = event.values[1]
+                val gx: Float
+                val gy: Float
+                if (isRawAccel) {
+                    if (!gravInit) {
+                        gravX = event.values[0]
+                        gravY = event.values[1]
+                        gravInit = true
+                    } else {
+                        gravX += (event.values[0] - gravX) * 0.12f
+                        gravY += (event.values[1] - gravY) * 0.12f
+                    }
+                    gx = gravX
+                    gy = gravY
+                } else {
+                    gx = event.values[0]
+                    gy = event.values[1]
+                }
                 if (baseX == null || baseY == null) {
                     baseX = gx
                     baseY = gy
                 }
                 val bx = baseX!!
                 val by = baseY!!
-                // Slowly re-center baseline so natural posture changes (bed/desk/walk) feel effortless.
-                baseX = bx + (gx - bx) * 0.008f
-                baseY = by + (gy - by) * 0.008f
-                val tx = ((gx - bx) / 4.2f).coerceIn(-1f, 1f)
-                val ty = ((gy - by) / 4.2f).coerceIn(-1f, 1f)
-                tiltX += (tx - tiltX) * 0.16f
-                tiltY += (ty - tiltY) * 0.16f
-                onTiltChanged?.invoke(tiltX, tiltY)
+                // Slow baseline drift so tilts stay palpable while reading and still adapt to posture changes.
+                baseX = bx + (gx - bx) * 0.002f
+                baseY = by + (gy - by) * 0.002f
+                val tx = ((gx - bx) / 3.2f).coerceIn(-1f, 1f)
+                val ty = ((gy - by) / 3.2f).coerceIn(-1f, 1f)
+                activeParallax.tiltX.floatValue += (tx - activeParallax.tiltX.floatValue) * 0.18f
+                activeParallax.tiltY.floatValue += (ty - activeParallax.tiltY.floatValue) * 0.18f
             }
             override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
         }
@@ -153,7 +181,7 @@ fun BackgroundLayer(
             .background(Color(0xFF0A0A0A))
             .clipToBounds(),
     ) {
-        val parallaxPx = if (parallaxEnabled && !performanceMode) 56f * parallaxStrength.coerceIn(0f, 3f) else 0f
+        val parallaxPx = if (parallaxEnabled && !performanceMode) 68f * parallaxStrength.coerceIn(0f, 3f) else 0f
         Crossfade(
             targetState = processedBitmap,
             animationSpec = tween(durationMillis = 500),
@@ -161,10 +189,10 @@ fun BackgroundLayer(
                 .fillMaxSize()
                 .graphicsLayer {
                     if (parallaxPx > 0f) {
-                        translationX = -tiltX * parallaxPx
-                        translationY = tiltY * parallaxPx
-                        scaleX = 1.14f
-                        scaleY = 1.14f
+                        translationX = -activeParallax.tiltX.floatValue * parallaxPx
+                        translationY = activeParallax.tiltY.floatValue * parallaxPx
+                        scaleX = 1.16f
+                        scaleY = 1.16f
                     }
                 },
             label = "bg_artwork",

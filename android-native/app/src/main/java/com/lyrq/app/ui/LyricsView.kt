@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lyrq.app.core.HapticsHelper
 import com.lyrq.app.core.LyricsData
 import com.lyrq.app.core.LyricsLine
 import com.lyrq.app.core.LyricsLineAlignment
@@ -327,14 +328,6 @@ fun LyricsView(
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
     val haptic = LocalHapticFeedback.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    val vibrator = remember(context) {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            (context.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-        }
-    }
     var lastHapticWordKey by remember(trackKey, lyricsData) { mutableStateOf("") }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var manualScrollPause by remember { mutableStateOf(false) }
@@ -415,17 +408,12 @@ fun LyricsView(
         val (key, dur, isBg) = info
         if (key == lastHapticWordKey) return@LaunchedEffect
         lastHapticWordKey = key
-        val intensity = hapticIntensity.coerceIn(0.1f, 1f)
-        val scale = if (isBg) 0.55f else 1f
-        val isHeld = dur > 1.0
-        val ms = if (isHeld) 24L else 12L
-        val amp = (intensity * scale * if (isHeld) 210f else 175f).toInt().coerceIn(25, 255)
-        val fired = runCatching {
-            if (vibrator?.hasVibrator() == true) {
-                vibrator.vibrate(android.os.VibrationEffect.createOneShot(ms, amp))
-                true
-            } else false
-        }.getOrDefault(false)
+        val fired = HapticsHelper.wordTick(
+            context = context,
+            intensity = hapticIntensity,
+            isBackground = isBg,
+            isHeld = dur > 1.0,
+        )
         if (!fired) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
@@ -469,13 +457,7 @@ fun LyricsView(
 
         val advancing = !firstScroll && scrollFocusIndex > lastScrolledLine
         if (hapticEnabled && !firstScroll && lastScrolledLine >= 0) {
-            val amp = (hapticIntensity * 255f).toInt().coerceIn(20, 255)
-            val fired = runCatching {
-                if (vibrator?.hasVibrator() == true) {
-                    vibrator.vibrate(android.os.VibrationEffect.createOneShot(18L, amp))
-                    true
-                } else false
-            }.getOrDefault(false)
+            val fired = HapticsHelper.lineTick(context, hapticIntensity)
             if (!fired) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         lastScrolledLine = scrollFocusIndex

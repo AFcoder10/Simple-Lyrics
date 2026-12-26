@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyrq.app.data.ArtworkRepository
+import com.lyrq.app.core.HapticsHelper
 import com.lyrq.app.data.BackgroundStyle
 import com.lyrq.app.data.CacheBreakdown
 import com.lyrq.app.data.CacheIndexEntry
@@ -757,6 +758,7 @@ private fun LyricsSourcesSection() {
 
 @Composable
 private fun HapticsSettingsPage() {
+    val context = LocalContext.current
     val enabled by SettingsStore.hapticLyricsEnabled.collectAsState()
     val intensity by SettingsStore.hapticIntensity.collectAsState()
     val wordToWord by SettingsStore.wordToWordHapticsEnabled.collectAsState()
@@ -775,7 +777,10 @@ private fun HapticsSettingsPage() {
                 icon = BadgeIcon.Haptics,
                 iconColor = AccentAmber,
                 checked = enabled,
-                onCheckedChange = SettingsStore::setHapticLyricsEnabled,
+                onCheckedChange = { next ->
+                    SettingsStore.setHapticLyricsEnabled(next)
+                    if (next) HapticsHelper.previewTick(context, intensity)
+                },
             )
             AnimatedVisibility(
                 visible = enabled,
@@ -792,6 +797,7 @@ private fun HapticsSettingsPage() {
                         valueRange = 0f..1f,
                         formattedValue = "${(intensity * 100).roundToInt()}%",
                         onValueChange = SettingsStore::setHapticIntensity,
+                        onValueChangeFinished = { HapticsHelper.previewTick(context, intensity) },
                     )
                     GroupDivider()
                     SettingsToggleRow(
@@ -818,6 +824,7 @@ private fun ImmersiveSettingsPage() {
     val enabled by SettingsStore.parallaxEnabled.collectAsState()
     val strength by SettingsStore.parallaxStrength.collectAsState()
     val keepScreenOn by SettingsStore.keepScreenOnEnabled.collectAsState()
+    val perfMode by SettingsStore.performanceModeEnabled.collectAsState()
 
     val strengthLabel = when {
         strength < 0.82f -> "Subtle"
@@ -864,7 +871,11 @@ private fun ImmersiveSettingsPage() {
         }
 
         SettingsInfoNote(
-            "Tilts the lyrics plane gently in 3D space using your device's motion sensors.",
+            if (perfMode) {
+                "Paused while Performance Mode is enabled in Appearance."
+            } else {
+                "Tilts the lyrics plane gently in 3D space using your device's motion sensors."
+            },
         )
 
         SettingsSectionHeader("Display")
@@ -1286,6 +1297,7 @@ private fun SettingsSliderRow(
     valueRange: ClosedFloatingPointRange<Float>,
     formattedValue: String,
     onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
     steps: Int = 0,
     badgeWidth: Dp = 62.dp,
 ) {
@@ -1310,6 +1322,7 @@ private fun SettingsSliderRow(
             Slider(
                 value = value.coerceIn(valueRange.start, valueRange.endInclusive),
                 onValueChange = onValueChange,
+                onValueChangeFinished = onValueChangeFinished,
                 valueRange = valueRange,
                 steps = steps,
                 modifier = Modifier.weight(1f),

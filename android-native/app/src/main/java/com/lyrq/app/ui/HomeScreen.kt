@@ -135,8 +135,7 @@ fun HomeScreen() {
     var switchingProviderId by remember { mutableStateOf<String?>(null) }
     var switchStatusMsg by remember { mutableStateOf<String?>(null) }
     var isAppStarted by remember { mutableStateOf(true) }
-    var tiltX by remember { mutableStateOf(0f) }
-    var tiltY by remember { mutableStateOf(0f) }
+    val parallaxState = remember { ParallaxState() }
     val currentTrackKey by rememberUpdatedState(mediaState.trackKey)
 
     // Preload tall animated artwork paused in the background for instant full-screen open
@@ -422,10 +421,7 @@ fun HomeScreen() {
             performanceMode = performanceMode,
             isPlaying = mediaState.isPlaying && isAppStarted,
             isAppActive = isAppStarted,
-            onTiltChanged = { tx, ty ->
-                tiltX = tx
-                tiltY = ty
-            },
+            parallaxState = parallaxState,
         )
 
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
@@ -462,14 +458,19 @@ fun HomeScreen() {
                                 detectTapGestures { registerInteraction() }
                             },
                     ) {
-                        val fgParallax = if (parallaxEnabled && !performanceMode) 18f * parallaxStrength.coerceIn(0f, 3f) else 0f
+                        val fgStrength = if (parallaxEnabled && !performanceMode) parallaxStrength.coerceIn(0f, 3f) else 0f
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    if (fgParallax > 0f) {
-                                        translationX = tiltX * fgParallax
-                                        translationY = -tiltY * fgParallax * 0.65f
+                                    if (fgStrength > 0f) {
+                                        val tx = parallaxState.tiltX.floatValue
+                                        val ty = parallaxState.tiltY.floatValue
+                                        translationX = tx * 28f * fgStrength
+                                        translationY = -ty * 20f * fgStrength
+                                        rotationY = tx * 4.2f * fgStrength
+                                        rotationX = ty * 3.2f * fgStrength
+                                        cameraDistance = 12f * density
                                     }
                                 },
                         ) {

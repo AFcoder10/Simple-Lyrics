@@ -571,6 +571,7 @@ fun HomeScreen() {
                             isLoading = lyricsLoading,
                             errorMessage = lyricsError,
                             controlsVisible = false,
+                            alwaysFadeBottom = true,
                             fontSizeSp = fontSizeSp,
                             romanizationEnabled = romanization,
                             performanceMode = performanceMode,

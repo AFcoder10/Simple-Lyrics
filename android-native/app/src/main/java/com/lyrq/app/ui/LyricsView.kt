@@ -285,6 +285,7 @@ fun LyricsView(
     isLoading: Boolean,
     errorMessage: String?,
     controlsVisible: Boolean,
+    alwaysFadeBottom: Boolean = false,
     fontSizeSp: Float,
     romanizationEnabled: Boolean,
     performanceMode: Boolean,
@@ -508,20 +509,30 @@ fun LyricsView(
             .drawWithContent {
                 drawContent()
                 val h = size.height.coerceAtLeast(1f)
-                // Clean top fade just below the 136dp header artwork (expands smoothly behind Up Next)
                 val topStop = topFadeStop
-                val fadeStart = ((h - 680f) / h).coerceIn(0.14f, 0.90f)
-                val fadeEnd = ((h - 520f) / h).coerceIn(fadeStart, 0.98f)
-                val bottomMask = Color.White.copy(alpha = bottomFadeAlpha)
-
-                drawRect(
-                    brush = Brush.verticalGradient(
+                val fadeBrush = if (alwaysFadeBottom) {
+                    // Landscape (or no bottom controls): soft proportional top & bottom fade to transparent.
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        topStop to Color.White,
+                        0.80f to Color.White,
+                        1.0f to Color.Transparent,
+                    )
+                } else {
+                    val fadeStart = ((h - 680f) / h).coerceIn(0.14f, 0.86f)
+                    val fadeEnd = ((h - 520f) / h).coerceIn(fadeStart, 0.91f)
+                    val bottomMask = Color.White.copy(alpha = bottomFadeAlpha)
+                    Brush.verticalGradient(
                         0.0f to Color.Transparent,
                         topStop to Color.White,
                         fadeStart to Color.White,
                         fadeEnd to bottomMask,
-                        1.0f to bottomMask,
-                    ),
+                        1.0f to Color.Transparent,
+                    )
+                }
+
+                drawRect(
+                    brush = fadeBrush,
                     blendMode = BlendMode.DstIn,
                 )
             },

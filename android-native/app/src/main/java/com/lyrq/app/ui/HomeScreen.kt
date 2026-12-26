@@ -1,14 +1,19 @@
 package com.lyrq.app.ui
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -23,18 +28,26 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,13 +65,18 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +108,7 @@ fun HomeScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val mediaState by MediaNotificationListener.mediaState.collectAsStateWithLifecycle()
 
@@ -138,14 +157,23 @@ fun HomeScreen() {
     val parallaxState = remember { ParallaxState() }
     val currentTrackKey by rememberUpdatedState(mediaState.trackKey)
 
-    // Preload tall animated artwork paused in the background for instant full-screen open
-    LaunchedEffect(tallArtworkUrl, animatedArtworkEnabled, performanceMode, mediaState.isEmpty) {
-        val url = if (animatedArtworkEnabled && !performanceMode && !mediaState.isEmpty) {
+    // Preload tall animated artwork paused in the background ONLY in portrait (landscape never opens full-screen artwork)
+    LaunchedEffect(tallArtworkUrl, animatedArtworkEnabled, performanceMode, mediaState.isEmpty, isLandscape) {
+        val url = if (!isLandscape && animatedArtworkEnabled && !performanceMode && !mediaState.isEmpty) {
             tallArtworkUrl
         } else {
             null
         }
         AnimatedArtworkPreloader.preload(context, url)
+    }
+
+    // Dismiss portrait full-screen artwork on rotate to landscape and reveal controls for 2.5s
+    LaunchedEffect(isLandscape) {
+        if (isLandscape) {
+            showFullScreenArtwork = false
+            controlsVisible = true
+            interactionTick++
+        }
     }
 
     // Back press closes full-screen artwork or settings before exiting app
@@ -156,10 +184,10 @@ fun HomeScreen() {
         }
     }
 
-    // Auto-hide playback controls after 3s of inactivity
-    LaunchedEffect(interactionTick, controlsVisible) {
+    // Auto-hide playback controls (2.5s in landscape, 3.0s in portrait)
+    LaunchedEffect(interactionTick, controlsVisible, isLandscape) {
         if (!controlsVisible) return@LaunchedEffect
-        delay(3000L)
+        delay(if (isLandscape) 2500L else 3000L)
         controlsVisible = false
     }
 
@@ -424,7 +452,169 @@ fun HomeScreen() {
             parallaxState = parallaxState,
         )
 
-        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+        if (isLandscape) {
+            val handleResync: () -> Boolean = {
+                registerInteraction()
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                if (nowMs - lastResyncAtMs < 400L) {
+                    false
+                } else {
+                    val live = MediaNotificationListener.readLivePosition()
+                    if (live == null || kotlin.math.abs(live.positionMs - clock.positionMs) < 60L) {
+                        false
+                    } else {
+                        lastResyncAtMs = nowMs
+                        clock.forceSnap(
+                            positionMs = live.positionMs,
+                            isPlaying = live.isAdvancing,
+                            durationMs = live.durationMs,
+                            playbackRate = live.playbackRate,
+                            sampleTimeMs = live.sampleTimeMs,
+                        )
+                        visualPosMs = clock.positionMs
+                        true
+                    }
+                }
+            }
+            val fgStrength = if (parallaxEnabled && !performanceMode) parallaxStrength.coerceIn(0f, 3f) else 0f
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .graphicsLayer {
+                        if (fgStrength > 0f) {
+                            val tx = parallaxState.tiltX.floatValue
+                            val ty = parallaxState.tiltY.floatValue
+                            translationX = tx * 24f * fgStrength
+                            translationY = -ty * 18f * fgStrength
+                            rotationY = tx * 3.8f * fgStrength
+                            rotationX = ty * 2.8f * fgStrength
+                            cameraDistance = 12f * density
+                        }
+                    },
+            ) {
+                if (mediaState.isEmpty) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "♪",
+                                color = Color.White.copy(alpha = 0.22f),
+                                fontSize = 52.sp,
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Waiting for music…",
+                                fontFamily = DisplayFont,
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Play a song in any music app.",
+                                fontFamily = InterFont,
+                                color = Color.White.copy(alpha = 0.38f),
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        LandscapeLeftPane(
+                            mediaState = mediaState,
+                            artwork = displayArtwork,
+                            squareVideoUrl = squareArtworkUrl,
+                            animatedArtworkEnabled = animatedArtworkEnabled && !performanceMode,
+                            controlsVisible = controlsVisible,
+                            positionProvider = { visualPosMs },
+                            activeProviderLabel = lyricsData?.sourceProvider,
+                            onToggleControls = {
+                                if (controlsVisible) {
+                                    controlsVisible = false
+                                } else {
+                                    registerInteraction()
+                                }
+                            },
+                            onInteraction = { registerInteraction() },
+                            onPlayPause = handlePlayPause,
+                            onNext = handleNext,
+                            onPrevious = handlePrevious,
+                            onSeekCommit = handleSeekCommit,
+                            onLyricsSwitchClick = {
+                                registerInteraction()
+                                switchStatusMsg = null
+                                showLyricsSwitch = true
+                            },
+                            onResyncClick = handleResync,
+                            modifier = Modifier
+                                .weight(0.42f)
+                                .fillMaxHeight(),
+                        )
+
+                        LyricsView(
+                            trackKey = mediaState.trackKey,
+                            lyricsData = lyricsData,
+                            positionProvider = {
+                                if (useLyricsOffset) {
+                                    (visualPosMs + lyricsOffsetMs).coerceAtLeast(0L)
+                                } else {
+                                    visualPosMs
+                                }
+                            },
+                            isLoading = lyricsLoading,
+                            errorMessage = lyricsError,
+                            controlsVisible = false,
+                            fontSizeSp = fontSizeSp,
+                            romanizationEnabled = romanization,
+                            performanceMode = performanceMode,
+                            isAppStarted = isAppStarted,
+                            hapticEnabled = hapticEnabled,
+                            hapticIntensity = hapticIntensity,
+                            wordToWordHapticsEnabled = wordToWordHaptics,
+                            onSeekMs = { target ->
+                                clock.beginSeek(target)
+                                visualPosMs = clock.positionMs
+                                MediaNotificationListener.seekTo(target)
+                                scope.launch {
+                                    delay(250L)
+                                    MediaNotificationListener.refreshState()
+                                }
+                            },
+                            onLyricsInteraction = {
+                                useLyricsOffset = false
+                            },
+                            modifier = Modifier
+                                .weight(0.58f)
+                                .fillMaxHeight()
+                                .padding(start = 4.dp, end = 16.dp, top = 8.dp),
+                        )
+                    }
+                }
+
+                // Soft glass Settings gear anchored top-right over the lyrics pane
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 12.dp, end = 14.dp)
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x2E000000))
+                        .border(0.8.dp, Color(0x16FFFFFF), CircleShape)
+                        .clickable { showSettings = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GearIcon(
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+        } else SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = showFullScreenArtwork && !mediaState.isEmpty,
                 transitionSpec = {
@@ -707,4 +897,202 @@ private fun hasStableIdentity(state: MediaState): Boolean {
     if (t.isEmpty() || t == "Unknown Title" || t == MediaState.NO_MEDIA_TITLE) return false
     if (a.isEmpty() || a == "Unknown Artist") return false
     return true
+}
+
+@Composable
+private fun LandscapeLeftPane(
+    mediaState: MediaState,
+    artwork: Bitmap?,
+    squareVideoUrl: String?,
+    animatedArtworkEnabled: Boolean,
+    controlsVisible: Boolean,
+    positionProvider: () -> Long,
+    activeProviderLabel: String?,
+    onToggleControls: () -> Unit,
+    onInteraction: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeekCommit: (Long) -> Unit,
+    onLyricsSwitchClick: () -> Unit,
+    onResyncClick: () -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val imageBitmap = remember(artwork) { artwork?.asImageBitmap() }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val currentOnToggle by rememberUpdatedState(onToggleControls)
+    val currentOnNext by rememberUpdatedState(onNext)
+    val currentOnPrevious by rememberUpdatedState(onPrevious)
+    val swipeOffsetPx = remember { Animatable(0f) }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { currentOnToggle() }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val bigSize = minOf(maxWidth - 16.dp, maxHeight - 82.dp).coerceAtLeast(110.dp)
+        val smallSize = minOf(maxWidth - 16.dp, maxHeight - 196.dp).coerceAtLeast(92.dp)
+        val artSize by animateDpAsState(
+            targetValue = if (controlsVisible) smallSize else bigSize,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
+            label = "landscape_art_size",
+        )
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(artSize)
+                    .pointerInput(Unit) {
+                        var totalDrag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDrag += dragAmount
+                                val visual = (totalDrag * 0.30f).coerceIn(-60f, 60f)
+                                scope.launch { swipeOffsetPx.snapTo(visual) }
+                            },
+                            onDragEnd = {
+                                when {
+                                    totalDrag < -110f -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnNext()
+                                    }
+                                    totalDrag > 110f -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnPrevious()
+                                    }
+                                }
+                                scope.launch {
+                                    swipeOffsetPx.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                                    )
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch {
+                                    swipeOffsetPx.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    .graphicsLayer { translationX = swipeOffsetPx.value }
+                    .shadow(
+                        elevation = if (controlsVisible) 12.dp else 20.dp,
+                        shape = RoundedCornerShape(14.dp),
+                        clip = false,
+                    )
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { currentOnToggle() },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                val staticContent: @Composable () -> Unit = {
+                    Crossfade(
+                        targetState = imageBitmap,
+                        animationSpec = tween(durationMillis = 500),
+                        label = "landscape_art_fade",
+                    ) { bmp ->
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "♪",
+                                    color = Color.White.copy(alpha = 0.30f),
+                                    fontSize = 44.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (animatedArtworkEnabled && !squareVideoUrl.isNullOrBlank()) {
+                    SquareAnimatedArtworkPlayer(
+                        url = squareVideoUrl,
+                        isPlaying = mediaState.isPlaying,
+                        placeholder = staticContent,
+                    )
+                } else {
+                    staticContent()
+                }
+            }
+
+            Spacer(modifier = Modifier.height(if (controlsVisible) 10.dp else 14.dp))
+
+            AnimatedContent(
+                targetState = mediaState.trackKey,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                label = "landscape_meta",
+            ) { _ ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    FadingMarqueeText(
+                        text = mediaState.title,
+                        style = TextStyle(
+                            fontFamily = DisplayFont,
+                            color = Color.White,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        centerWhenFits = true,
+                    )
+                    if (mediaState.artist.isNotBlank()) {
+                        FadingMarqueeText(
+                            text = mediaState.artist,
+                            style = TextStyle(
+                                fontFamily = InterFont,
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            centerWhenFits = true,
+                        )
+                    }
+                }
+            }
+
+            PlaybackControls(
+                positionProvider = positionProvider,
+                durationMs = mediaState.durationMs,
+                isPlaying = mediaState.isPlaying,
+                visible = controlsVisible,
+                activeProviderLabel = activeProviderLabel,
+                onInteraction = onInteraction,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                onPrevious = onPrevious,
+                onSeekCommit = onSeekCommit,
+                onLyricsSwitchClick = onLyricsSwitchClick,
+                onResyncClick = onResyncClick,
+                compact = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
 }

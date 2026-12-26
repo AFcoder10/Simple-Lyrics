@@ -371,7 +371,7 @@ internal fun FadingMarqueeText(
 }
 
 @Composable
-private fun GearIcon(color: Color, modifier: Modifier = Modifier) {
+internal fun GearIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val cx = size.width / 2f
         val cy = size.height / 2f

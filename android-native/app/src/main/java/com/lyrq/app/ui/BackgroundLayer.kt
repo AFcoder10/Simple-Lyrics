@@ -104,8 +104,8 @@ fun BackgroundLayer(
         var baseY: Float? = null
         val listener = object : android.hardware.SensorEventListener {
             override fun onSensorChanged(event: android.hardware.SensorEvent) {
-                val gx: Float
-                val gy: Float
+                val rawX: Float
+                val rawY: Float
                 if (isRawAccel) {
                     if (!gravInit) {
                         gravX = event.values[0]
@@ -115,11 +115,22 @@ fun BackgroundLayer(
                         gravX += (event.values[0] - gravX) * 0.12f
                         gravY += (event.values[1] - gravY) * 0.12f
                     }
-                    gx = gravX
-                    gy = gravY
+                    rawX = gravX
+                    rawY = gravY
                 } else {
-                    gx = event.values[0]
-                    gy = event.values[1]
+                    rawX = event.values[0]
+                    rawY = event.values[1]
+                }
+                // Remap axes to current display rotation so portrait/landscape/foldables tilt naturally.
+                val rotation = runCatching { context.display?.rotation }.getOrNull()
+                    ?: android.view.Surface.ROTATION_0
+                val gx: Float
+                val gy: Float
+                when (rotation) {
+                    android.view.Surface.ROTATION_90 -> { gx = -rawY; gy = rawX }
+                    android.view.Surface.ROTATION_180 -> { gx = -rawX; gy = -rawY }
+                    android.view.Surface.ROTATION_270 -> { gx = rawY; gy = -rawX }
+                    else -> { gx = rawX; gy = rawY }
                 }
                 if (baseX == null || baseY == null) {
                     baseX = gx

@@ -5,8 +5,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
@@ -88,12 +90,21 @@ fun PlaybackControls(
     onSeekCommit: (Long) -> Unit,
     onLyricsSwitchClick: (() -> Unit)? = null,
     onResyncClick: (() -> Boolean)? = null,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(240)) + slideInVertically(tween(300)) { it / 5 },
-        exit = fadeOut(tween(220)) + slideOutVertically(tween(240)) { it / 6 },
+        enter = if (compact) {
+            fadeIn(tween(240)) + expandVertically(tween(280), expandFrom = Alignment.Top)
+        } else {
+            fadeIn(tween(240)) + slideInVertically(tween(300)) { it / 5 }
+        },
+        exit = if (compact) {
+            fadeOut(tween(200)) + shrinkVertically(tween(240), shrinkTowards = Alignment.Top)
+        } else {
+            fadeOut(tween(220)) + slideOutVertically(tween(240)) { it / 6 }
+        },
         modifier = modifier,
     ) {
         Column(
@@ -104,8 +115,13 @@ fun PlaybackControls(
                 .pointerInput(Unit) {
                     detectTapGestures { onInteraction() }
                 }
-                .navigationBarsPadding()
-                .padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 22.dp),
+                .let { if (compact) it else it.navigationBarsPadding() }
+                .padding(
+                    start = if (compact) 8.dp else 22.dp,
+                    end = if (compact) 8.dp else 22.dp,
+                    top = if (compact) 8.dp else 16.dp,
+                    bottom = if (compact) 2.dp else 22.dp,
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             LiquidGlassSeekBar(
@@ -114,17 +130,24 @@ fun PlaybackControls(
                 activeProviderLabel = activeProviderLabel,
                 onInteraction = onInteraction,
                 onSeekCommit = onSeekCommit,
+                compact = compact,
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(if (compact) 8.dp else 14.dp))
 
             val hasSideActions = onLyricsSwitchClick != null || onResyncClick != null
+            val pillHeight = if (compact) 50.dp else 64.dp
+            val sideBtnSize = if (compact) 38.dp else 44.dp
+            val skipBtnSize = if (compact) 42.dp else 56.dp
+            val skipIconSize = if (compact) 24.dp else 32.dp
+            val ppBtnSize = if (compact) 48.dp else 64.dp
+            val ppIconSize = if (compact) 29.dp else 38.dp
 
             // Clean normal glass pill container, exact same width so left/right edges align flush with seekbar.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(pillHeight)
                     .drawBehind {
                         val strokePx = 0.85.dp.toPx()
                         val half = strokePx * 0.5f
@@ -139,7 +162,7 @@ fun PlaybackControls(
                             style = Stroke(width = strokePx),
                         )
                     }
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = if (compact) 8.dp else 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (hasSideActions) {
@@ -149,6 +172,7 @@ fun PlaybackControls(
                                 onInteraction()
                                 onLyricsSwitchClick()
                             },
+                            buttonSize = sideBtnSize,
                             modifier = Modifier.align(Alignment.CenterStart),
                         ) {
                             SwapGlyph()
@@ -157,18 +181,18 @@ fun PlaybackControls(
 
                     Row(
                         modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TransportButton(isNext = false) {
+                        TransportButton(isNext = false, buttonSize = skipBtnSize, iconSize = skipIconSize) {
                             onInteraction()
                             onPrevious()
                         }
-                        PlayPauseButton(isPlaying = isPlaying) {
+                        PlayPauseButton(isPlaying = isPlaying, buttonSize = ppBtnSize, iconSize = ppIconSize) {
                             onInteraction()
                             onPlayPause()
                         }
-                        TransportButton(isNext = true) {
+                        TransportButton(isNext = true, buttonSize = skipBtnSize, iconSize = skipIconSize) {
                             onInteraction()
                             onNext()
                         }
@@ -180,6 +204,7 @@ fun PlaybackControls(
                                 onInteraction()
                                 onResyncClick()
                             },
+                            buttonSize = sideBtnSize,
                             modifier = Modifier.align(Alignment.CenterEnd),
                         )
                     }
@@ -188,15 +213,15 @@ fun PlaybackControls(
                         horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TransportButton(isNext = false) {
+                        TransportButton(isNext = false, buttonSize = skipBtnSize, iconSize = skipIconSize) {
                             onInteraction()
                             onPrevious()
                         }
-                        PlayPauseButton(isPlaying = isPlaying) {
+                        PlayPauseButton(isPlaying = isPlaying, buttonSize = ppBtnSize, iconSize = ppIconSize) {
                             onInteraction()
                             onPlayPause()
                         }
-                        TransportButton(isNext = true) {
+                        TransportButton(isNext = true, buttonSize = skipBtnSize, iconSize = skipIconSize) {
                             onInteraction()
                             onNext()
                         }
@@ -204,7 +229,7 @@ fun PlaybackControls(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            if (!compact) Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }
@@ -216,6 +241,7 @@ private fun LiquidGlassSeekBar(
     activeProviderLabel: String?,
     onInteraction: () -> Unit,
     onSeekCommit: (Long) -> Unit,
+    compact: Boolean = false,
 ) {
     val currentPosState = rememberUpdatedState(positionProvider)
     val currentDuration by rememberUpdatedState(durationMs.coerceAtLeast(0L))
@@ -226,10 +252,12 @@ private fun LiquidGlassSeekBar(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
-    val thicknessDp = remember { Animatable(SeekRestHeightDp) }
-    LaunchedEffect(isDragging) {
+    val restH = if (compact) 11.0f else SeekRestHeightDp
+    val dragH = if (compact) 17.0f else SeekDragHeightDp
+    val thicknessDp = remember(compact) { Animatable(restH) }
+    LaunchedEffect(isDragging, compact) {
         thicknessDp.animateTo(
-            targetValue = if (isDragging) SeekDragHeightDp else SeekRestHeightDp,
+            targetValue = if (isDragging) dragH else restH,
             animationSpec = spring(
                 dampingRatio = if (isDragging) 0.50f else 0.58f,
                 stiffness = if (isDragging) 420f else 320f,
@@ -254,7 +282,7 @@ private fun LiquidGlassSeekBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(if (compact) 34.dp else 46.dp)
                 // Custom tap detector (matches spicylyrics/mobile) so animating controls never cancel taps.
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -412,6 +440,8 @@ private fun LiquidGlassSeekBar(
 @Composable
 private fun PlayPauseButton(
     isPlaying: Boolean,
+    buttonSize: androidx.compose.ui.unit.Dp = 64.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 38.dp,
     onClick: () -> Unit,
 ) {
     val currentOnClick by rememberUpdatedState(onClick)
@@ -436,7 +466,7 @@ private fun PlayPauseButton(
 
     Box(
         modifier = Modifier
-            .size(64.dp)
+            .size(buttonSize)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -456,7 +486,7 @@ private fun PlayPauseButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(38.dp)) {
+        Canvas(modifier = Modifier.size(iconSize)) {
             val w = size.width
             val h = size.height
             val m = morph.coerceIn(0f, 1f)
@@ -494,6 +524,8 @@ private fun PlayPauseButton(
 @Composable
 private fun TransportButton(
     isNext: Boolean,
+    buttonSize: androidx.compose.ui.unit.Dp = 56.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 32.dp,
     onClick: () -> Unit,
 ) {
     val currentOnClick by rememberUpdatedState(onClick)
@@ -513,7 +545,7 @@ private fun TransportButton(
 
     Box(
         modifier = Modifier
-            .size(56.dp)
+            .size(buttonSize)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -534,7 +566,7 @@ private fun TransportButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(32.dp)) {
+        Canvas(modifier = Modifier.size(iconSize)) {
             val w = size.width
             val h = size.height
             val stroke = Stroke(width = w * 0.09f, join = StrokeJoin.Round, cap = StrokeCap.Round)
@@ -598,6 +630,7 @@ private fun TransportButton(
 @Composable
 private fun PillIconButton(
     onClick: () -> Unit,
+    buttonSize: androidx.compose.ui.unit.Dp = 44.dp,
     modifier: Modifier = Modifier,
     extraRotationDeg: Float = 0f,
     content: @Composable () -> Unit,
@@ -613,7 +646,7 @@ private fun PillIconButton(
 
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(buttonSize)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -657,6 +690,7 @@ private fun SwapGlyph() {
 @Composable
 private fun ResyncPillButton(
     onClick: () -> Boolean,
+    buttonSize: androidx.compose.ui.unit.Dp = 44.dp,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -671,6 +705,7 @@ private fun ResyncPillButton(
                 }
             }
         },
+        buttonSize = buttonSize,
         modifier = modifier,
         extraRotationDeg = spin.value,
     ) {

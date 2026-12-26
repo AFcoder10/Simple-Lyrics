@@ -433,7 +433,7 @@ fun FullScreenArtwork(
             Spacer(modifier = Modifier.height(14.dp))
 
             PlaybackControls(
-                positionMs = positionMs,
+                positionProvider = { positionMs },
                 durationMs = mediaState.durationMs,
                 isPlaying = isPlaying,
                 visible = true,
@@ -441,8 +441,6 @@ fun FullScreenArtwork(
                 onPlayPause = onPlayPause,
                 onNext = onNext,
                 onPrevious = onPrevious,
-                onSeekPreviewStart = onSeekPreviewStart,
-                onSeekPreview = onSeekPreview,
                 onSeekCommit = onSeekCommit,
             )
         }

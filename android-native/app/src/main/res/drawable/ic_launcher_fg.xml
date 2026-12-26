@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle soft halo behind the 3 rounded bars (stays inside 66dp safe zone) -->
+    <path
+        android:fillColor="#26FFFFFF"
+        android:pathData="M31,32h22a6.5,6.5 0,0 1,0 13h-22a6.5,6.5 0,0 1,0 -13z" />
+    <path
+        android:fillColor="#26FFFFFF"
+        android:pathData="M31,47.5h33a6.5,6.5 0,0 1,0 13h-33a6.5,6.5 0,0 1,0 -13z" />
+    <path
+        android:fillColor="#26FFFFFF"
+        android:pathData="M31,63h46a6.5,6.5 0,0 1,0 13h-46a6.5,6.5 0,0 1,0 -13z" />
+
+    <!-- Crisp pure white Lyrq 3-bar mark -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M32,33.5h20a5,5 0,0 1,0 10h-20a5,5 0,0 1,0 -10z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M32,49h31a5,5 0,0 1,0 10h-31a5,5 0,0 1,0 -10z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M32,64.5h44a5,5 0,0 1,0 10h-44a5,5 0,0 1,0 -10z" />
+</vector>

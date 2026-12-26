@@ -66,40 +66,13 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Pure-GPU 3D Liquid Glass palette (zero backdrop blur passes -> zero frame drops on mid-range GPUs).
-private val GlassBodyBrush = Brush.verticalGradient(
-    0.0f to Color(0x522C2C36),
-    0.48f to Color(0x66121218),
-    1.0f to Color(0x5922222C),
-)
-private val GlassTopSpecBrush = Brush.verticalGradient(
-    0.0f to Color.White.copy(alpha = 0.24f),
-    0.45f to Color.White.copy(alpha = 0.05f),
-    1.0f to Color.Transparent,
-)
-private val GlassBottomBounceBrush = Brush.verticalGradient(
-    0.0f to Color.Transparent,
-    0.55f to Color.White.copy(alpha = 0.04f),
-    1.0f to Color.White.copy(alpha = 0.16f),
-)
-private val GlassOuterRimBrush = Brush.verticalGradient(
-    0.0f to Color.White.copy(alpha = 0.50f),
-    0.28f to Color.White.copy(alpha = 0.14f),
-    0.62f to Color.White.copy(alpha = 0.07f),
-    1.0f to Color.White.copy(alpha = 0.32f),
-)
-private val GlassInnerShadowBrush = Brush.verticalGradient(
-    0.0f to Color.Black.copy(alpha = 0.32f),
-    0.5f to Color.Black.copy(alpha = 0.08f),
-    1.0f to Color.Black.copy(alpha = 0.26f),
-)
-private val FillGlossBrush = Brush.verticalGradient(
-    0.0f to Color.White.copy(alpha = 0.45f),
-    0.52f to Color.Transparent,
-)
+// Clean, normal pure-GPU glass palette (subtle translucent fill + crisp 1dp border, zero lag).
+private val GlassTintColor = Color(0x3D000000)
+private val GlassSheenColor = Color(0x14FFFFFF)
+private val GlassBorderColor = Color(0x2EFFFFFF)
 
 private val SeekRestHeightDp = 10.5f
-private val SeekDragHeightDp = 17.5f
+private val SeekDragHeightDp = 17.0f
 
 @Composable
 fun PlaybackControls(
@@ -147,76 +120,26 @@ fun PlaybackControls(
 
             val hasSideActions = onLyricsSwitchClick != null || onResyncClick != null
 
-            // Single unified pure-GPU 3D Liquid Glass pill container around all transport controls
-            // (hugs Prev/Play/Next neatly on Full Screen Artwork; spans full row with side actions on Home).
+            // Clean normal glass pill container, exact same width so left/right edges align flush with seekbar.
             Box(
                 modifier = Modifier
-                    .then(if (hasSideActions) Modifier.fillMaxWidth() else Modifier)
-                    .height(68.dp)
+                    .fillMaxWidth()
+                    .height(64.dp)
                     .drawBehind {
-                        val h = size.height
-                        val w = size.width
-                        val r = CornerRadius(h * 0.5f, h * 0.5f)
-                        val capsule = Path().apply {
-                            addRoundRect(RoundRect(0f, 0f, w, h, r))
-                        }
-
-                        // Soft layered ambient + contact drop shadows so the glass pill floats in 3D
+                        val strokePx = 1.dp.toPx()
+                        val half = strokePx * 0.5f
+                        val r = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                        drawRoundRect(color = GlassTintColor, size = size, cornerRadius = r)
+                        drawRoundRect(color = GlassSheenColor, size = size, cornerRadius = r)
                         drawRoundRect(
-                            color = Color.Black.copy(alpha = 0.12f),
-                            topLeft = Offset(-3.dp.toPx(), 6.dp.toPx()),
-                            size = Size(w + 6.dp.toPx(), h + 4.dp.toPx()),
-                            cornerRadius = CornerRadius((h + 4.dp.toPx()) * 0.5f, (h + 4.dp.toPx()) * 0.5f),
-                        )
-                        drawRoundRect(
-                            color = Color.Black.copy(alpha = 0.20f),
-                            topLeft = Offset(0f, 3.dp.toPx()),
-                            size = Size(w, h),
-                            cornerRadius = r,
-                        )
-
-                        // Deep translucent frosted body
-                        drawRoundRect(brush = GlassBodyBrush, size = size, cornerRadius = r)
-
-                        // Curved top specular highlight + bottom caustic bounce clipped inside capsule
-                        clipPath(capsule) {
-                            val topBandH = h * 0.48f
-                            drawRoundRect(
-                                brush = GlassTopSpecBrush,
-                                topLeft = Offset(2.dp.toPx(), 1.dp.toPx()),
-                                size = Size((w - 4.dp.toPx()).coerceAtLeast(0f), topBandH),
-                                cornerRadius = CornerRadius(topBandH * 0.5f, topBandH * 0.5f),
-                            )
-                            val botBandH = h * 0.34f
-                            drawRoundRect(
-                                brush = GlassBottomBounceBrush,
-                                topLeft = Offset(3.dp.toPx(), h - botBandH - 1.dp.toPx()),
-                                size = Size((w - 6.dp.toPx()).coerceAtLeast(0f), botBandH),
-                                cornerRadius = CornerRadius(botBandH * 0.5f, botBandH * 0.5f),
-                            )
-                        }
-
-                        // Dual beveled rim (inner shadow thickness + crisp bright outer specular rim)
-                        val innerStroke = 0.9.dp.toPx()
-                        val innerInset = 1.6.dp.toPx()
-                        drawRoundRect(
-                            brush = GlassInnerShadowBrush,
-                            topLeft = Offset(innerInset, innerInset),
-                            size = Size((w - innerInset * 2f).coerceAtLeast(0f), (h - innerInset * 2f).coerceAtLeast(0f)),
-                            cornerRadius = CornerRadius((h - innerInset * 2f) * 0.5f, (h - innerInset * 2f) * 0.5f),
-                            style = Stroke(width = innerStroke),
-                        )
-                        val outerStroke = 1.15.dp.toPx()
-                        val halfOuter = outerStroke * 0.5f
-                        drawRoundRect(
-                            brush = GlassOuterRimBrush,
-                            topLeft = Offset(halfOuter, halfOuter),
-                            size = Size((w - outerStroke).coerceAtLeast(0f), (h - outerStroke).coerceAtLeast(0f)),
-                            cornerRadius = CornerRadius((h - outerStroke) * 0.5f, (h - outerStroke) * 0.5f),
-                            style = Stroke(width = outerStroke),
+                            color = GlassBorderColor,
+                            topLeft = Offset(half, half),
+                            size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
+                            cornerRadius = CornerRadius((size.height - strokePx) * 0.5f, (size.height - strokePx) * 0.5f),
+                            style = Stroke(width = strokePx),
                         )
                     }
-                    .padding(horizontal = if (hasSideActions) 12.dp else 22.dp),
+                    .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (hasSideActions) {
@@ -262,7 +185,7 @@ fun PlaybackControls(
                     }
                 } else {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TransportButton(isNext = false) {
@@ -327,20 +250,11 @@ private fun LiquidGlassSeekBar(
     }
     val durationText = remember(durationMs) { formatTime(durationMs) }
 
-    val barStretch by animateFloatAsState(
-        targetValue = if (isDragging) 1.012f else 1f,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
-        label = "seek_bar_stretch",
-    )
-
     Column(modifier = Modifier.fillMaxWidth()) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(42.dp)
-                .graphicsLayer {
-                    scaleX = barStretch
-                }
                 // Custom tap detector (matches spicylyrics/mobile) so animating controls never cancel taps.
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -402,15 +316,9 @@ private fun LiquidGlassSeekBar(
             val barSize = Size(size.width, barH)
             val barOffset = Offset(0f, top)
 
-            // Subtle 3D drop shadow + deep frosted Liquid Glass track
-            drawRoundRect(
-                color = Color.Black.copy(alpha = 0.22f),
-                topLeft = Offset(0f, top + 2.dp.toPx()),
-                size = barSize,
-                cornerRadius = r,
-            )
-            drawRoundRect(brush = GlassBodyBrush, topLeft = barOffset, size = barSize, cornerRadius = r)
-            drawRoundRect(brush = GlassTopSpecBrush, topLeft = barOffset, size = Size(size.width, barH * 0.55f), cornerRadius = r)
+            // Clean normal glass track (exact same tint + sheen + 1dp border as the pill below)
+            drawRoundRect(color = GlassTintColor, topLeft = barOffset, size = barSize, cornerRadius = r)
+            drawRoundRect(color = GlassSheenColor, topLeft = barOffset, size = barSize, cornerRadius = r)
 
             // Rounded progress fill read directly in Draw phase -> zero recomposition!
             val dur = currentDuration
@@ -426,24 +334,18 @@ private fun LiquidGlassSeekBar(
                 val fillW = (size.width * progress).coerceAtLeast(barH * 0.2f)
                 clipPath(capsule) {
                     drawRect(
-                        color = Color.White.copy(alpha = if (isDragging) 0.99f else 0.92f),
+                        color = Color.White.copy(alpha = if (isDragging) 1f else 0.92f),
                         topLeft = barOffset,
                         size = Size(fillW, barH),
-                    )
-                    // Subtle liquid-glass top specular edge inside the filled region
-                    drawRect(
-                        brush = FillGlossBrush,
-                        topLeft = barOffset,
-                        size = Size(fillW, barH * 0.45f),
                     )
                 }
             }
 
-            // Crisp 1dp 3D beveled outer rim (top brighter, bottom bounce glow)
+            // Crisp 1dp glass border matching the pill below
             val strokePx = 1.dp.toPx()
             val halfStroke = strokePx * 0.5f
             drawRoundRect(
-                brush = GlassOuterRimBrush,
+                color = GlassBorderColor,
                 topLeft = Offset(halfStroke, top + halfStroke),
                 size = Size((size.width - strokePx).coerceAtLeast(0f), (barH - strokePx).coerceAtLeast(0f)),
                 cornerRadius = CornerRadius((barH - strokePx) * 0.5f, (barH - strokePx) * 0.5f),

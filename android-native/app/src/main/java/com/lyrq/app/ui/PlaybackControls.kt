@@ -83,8 +83,20 @@ private val FillGlossBrush = Brush.verticalGradient(
     0.55f to Color.Transparent,
 )
 
-private val SeekRestHeightDp = 7.5f
-private val SeekDragHeightDp = 13.5f
+private val SeekRestHeightDp = 10.5f
+private val SeekDragHeightDp = 17.5f
+
+private val PillGlassBaseFill = Color.Black.copy(alpha = 0.22f)
+private val PillGlassSheenBrush = Brush.verticalGradient(
+    0.0f to Color.White.copy(alpha = 0.16f),
+    0.40f to Color.White.copy(alpha = 0.03f),
+    1.0f to Color.White.copy(alpha = 0.09f),
+)
+private val PillGlassRimBrush = Brush.verticalGradient(
+    0.0f to Color.White.copy(alpha = 0.34f),
+    0.48f to Color.White.copy(alpha = 0.08f),
+    1.0f to Color.White.copy(alpha = 0.22f),
+)
 
 @Composable
 fun PlaybackControls(
@@ -130,46 +142,104 @@ fun PlaybackControls(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (onLyricsSwitchClick != null) {
-                    GlassCircleButton(
-                        onClick = {
-                            onInteraction()
-                            onLyricsSwitchClick()
-                        },
-                        modifier = Modifier.align(Alignment.CenterStart),
+            val hasSideActions = onLyricsSwitchClick != null || onResyncClick != null
+
+            // Single unified pure-GPU Liquid Glass pill container around all transport controls
+            // (hugs Prev/Play/Next neatly on Full Screen Artwork; spans full row with side actions on Home).
+            Box(
+                modifier = Modifier
+                    .then(if (hasSideActions) Modifier.fillMaxWidth() else Modifier)
+                    .height(68.dp)
+                    .drawBehind {
+                        val r = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                        val strokePx = 1.dp.toPx()
+                        val half = strokePx * 0.5f
+                        drawRoundRect(
+                            color = PillGlassBaseFill,
+                            size = size,
+                            cornerRadius = r,
+                        )
+                        drawRoundRect(
+                            brush = PillGlassSheenBrush,
+                            size = size,
+                            cornerRadius = r,
+                        )
+                        drawRoundRect(
+                            brush = PillGlassRimBrush,
+                            topLeft = Offset(half, half),
+                            size = Size(
+                                (size.width - strokePx).coerceAtLeast(0f),
+                                (size.height - strokePx).coerceAtLeast(0f),
+                            ),
+                            cornerRadius = CornerRadius(
+                                (size.height - strokePx) * 0.5f,
+                                (size.height - strokePx) * 0.5f,
+                            ),
+                            style = Stroke(width = strokePx),
+                        )
+                    }
+                    .padding(horizontal = if (hasSideActions) 12.dp else 26.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (hasSideActions) {
+                    if (onLyricsSwitchClick != null) {
+                        PillIconButton(
+                            onClick = {
+                                onInteraction()
+                                onLyricsSwitchClick()
+                            },
+                            modifier = Modifier.align(Alignment.CenterStart),
+                        ) {
+                            SwapGlyph()
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SwapGlyph()
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TransportButton(isNext = false) {
-                        onInteraction()
-                        onPrevious()
-                    }
-                    PlayPauseButton(isPlaying = isPlaying) {
-                        onInteraction()
-                        onPlayPause()
-                    }
-                    TransportButton(isNext = true) {
-                        onInteraction()
-                        onNext()
-                    }
-                }
-
-                if (onResyncClick != null) {
-                    ResyncGlassButton(
-                        onClick = {
+                        TransportButton(isNext = false) {
                             onInteraction()
-                            onResyncClick()
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
+                            onPrevious()
+                        }
+                        PlayPauseButton(isPlaying = isPlaying) {
+                            onInteraction()
+                            onPlayPause()
+                        }
+                        TransportButton(isNext = true) {
+                            onInteraction()
+                            onNext()
+                        }
+                    }
+
+                    if (onResyncClick != null) {
+                        ResyncPillButton(
+                            onClick = {
+                                onInteraction()
+                                onResyncClick()
+                            },
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                        )
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TransportButton(isNext = false) {
+                            onInteraction()
+                            onPrevious()
+                        }
+                        PlayPauseButton(isPlaying = isPlaying) {
+                            onInteraction()
+                            onPlayPause()
+                        }
+                        TransportButton(isNext = true) {
+                            onInteraction()
+                            onNext()
+                        }
+                    }
                 }
             }
 
@@ -229,7 +299,7 @@ private fun LiquidGlassSeekBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(42.dp)
                 .graphicsLayer {
                     scaleX = barStretch
                 }
@@ -577,10 +647,10 @@ private fun TransportButton(
 }
 
 /**
- * Pure-GPU Liquid Glass circular button (translucent sheen + 1dp inner rim + spring release).
+ * Borderless icon button seated inside the unified Liquid Glass pill container.
  */
 @Composable
-private fun GlassCircleButton(
+private fun PillIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     extraRotationDeg: Float = 0f,
@@ -590,29 +660,18 @@ private fun GlassCircleButton(
     val haptics = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.86f else 1f,
+        targetValue = if (pressed) 0.82f else 1f,
         animationSpec = if (pressed) tween(100) else spring(dampingRatio = 0.48f, stiffness = 460f),
-        label = "glass_btn_scale",
+        label = "pill_icon_scale",
     )
 
     Box(
         modifier = modifier
-            .size(40.dp)
+            .size(44.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 rotationZ = extraRotationDeg
-            }
-            .drawBehind {
-                val radius = size.minDimension * 0.5f
-                val strokePx = 1.dp.toPx()
-                drawCircle(color = GlassBaseFill, radius = radius)
-                drawCircle(brush = GlassSheenBrush, radius = radius)
-                drawCircle(
-                    brush = GlassRimBrush,
-                    radius = radius - strokePx * 0.5f,
-                    style = Stroke(width = strokePx),
-                )
             }
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -635,11 +694,11 @@ private fun GlassCircleButton(
 
 @Composable
 private fun SwapGlyph() {
-    Canvas(modifier = Modifier.size(19.dp)) {
+    Canvas(modifier = Modifier.size(20.dp)) {
         val w = size.width
         val h = size.height
         val sw = h * 0.11f
-        val c = Color.White.copy(alpha = 0.88f)
+        val c = Color.White.copy(alpha = 0.86f)
         drawLine(c, Offset(w * 0.14f, h * 0.32f), Offset(w * 0.82f, h * 0.32f), strokeWidth = sw, cap = StrokeCap.Round)
         drawLine(c, Offset(w * 0.62f, h * 0.14f), Offset(w * 0.84f, h * 0.32f), strokeWidth = sw, cap = StrokeCap.Round)
         drawLine(c, Offset(w * 0.62f, h * 0.50f), Offset(w * 0.84f, h * 0.32f), strokeWidth = sw, cap = StrokeCap.Round)
@@ -650,14 +709,14 @@ private fun SwapGlyph() {
 }
 
 @Composable
-private fun ResyncGlassButton(
+private fun ResyncPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val spin = remember { Animatable(0f) }
 
-    GlassCircleButton(
+    PillIconButton(
         onClick = {
             scope.launch {
                 spin.snapTo(0f)

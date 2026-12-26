@@ -817,6 +817,7 @@ private fun HapticsSettingsPage() {
 private fun ImmersiveSettingsPage() {
     val enabled by SettingsStore.parallaxEnabled.collectAsState()
     val strength by SettingsStore.parallaxStrength.collectAsState()
+    val keepScreenOn by SettingsStore.keepScreenOnEnabled.collectAsState()
 
     val strengthLabel = when {
         strength < 0.82f -> "Subtle"
@@ -865,6 +866,18 @@ private fun ImmersiveSettingsPage() {
         SettingsInfoNote(
             "Tilts the lyrics plane gently in 3D space using your device's motion sensors.",
         )
+
+        SettingsSectionHeader("Display")
+        SettingsCardGroup {
+            SettingsToggleRow(
+                title = "Keep Screen Awake",
+                subtitle = "Prevent screen timeout while music is playing",
+                icon = BadgeIcon.Sparkle,
+                iconColor = AccentAmber,
+                checked = keepScreenOn,
+                onCheckedChange = SettingsStore::setKeepScreenOnEnabled,
+            )
+        }
         Spacer(Modifier.height(24.dp))
     }
 }

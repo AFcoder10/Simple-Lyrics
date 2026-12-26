@@ -384,8 +384,7 @@ fun FullScreenArtwork(
                 },
                 label = "fs_meta",
             ) { _ ->
-                val pad = if (isLive) 24.dp else 40.dp
-                val align = if (isLive) TextAlign.Left else TextAlign.Center
+                val pad = if (isLive) 24.dp else 32.dp
                 val shadow = if (isLive) {
                     Shadow(color = Color(0x66000000), offset = Offset(0f, 2f), blurRadius = 14f)
                 } else {
@@ -397,7 +396,7 @@ fun FullScreenArtwork(
                         .padding(horizontal = pad),
                     horizontalAlignment = if (isLive) Alignment.Start else Alignment.CenterHorizontally,
                 ) {
-                    Text(
+                    FadingMarqueeText(
                         text = mediaState.title,
                         style = TextStyle(
                             fontFamily = DisplayFont,
@@ -407,13 +406,10 @@ fun FullScreenArtwork(
                             letterSpacing = (-0.5).sp,
                             shadow = shadow,
                         ),
-                        textAlign = align,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
+                        centerWhenFits = !isLive,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
+                    FadingMarqueeText(
                         text = mediaState.artist,
                         style = TextStyle(
                             fontFamily = InterFont,
@@ -422,10 +418,7 @@ fun FullScreenArtwork(
                             fontWeight = if (isLive) FontWeight.Medium else FontWeight.Normal,
                             shadow = shadow,
                         ),
-                        textAlign = align,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
+                        centerWhenFits = !isLive,
                     )
                 }
             }

@@ -1,7 +1,9 @@
 package com.lyrq.app.ui
 
+import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -99,6 +101,7 @@ fun HomeScreen() {
     val staticContrast by SettingsStore.staticContrast.collectAsStateWithLifecycle()
     val parallaxEnabled by SettingsStore.parallaxEnabled.collectAsStateWithLifecycle()
     val parallaxStrength by SettingsStore.parallaxStrength.collectAsStateWithLifecycle()
+    val keepScreenOn by SettingsStore.keepScreenOnEnabled.collectAsStateWithLifecycle()
     val performanceMode by SettingsStore.performanceModeEnabled.collectAsStateWithLifecycle()
     val animatedArtworkEnabled by SettingsStore.animatedArtworkEnabled.collectAsStateWithLifecycle()
     val showBgInFullScreen by SettingsStore.showBackgroundInFullScreenArtwork.collectAsStateWithLifecycle()
@@ -164,6 +167,19 @@ fun HomeScreen() {
     fun registerInteraction() {
         controlsVisible = true
         interactionTick++
+    }
+
+    // Keep screen awake strictly while music is actively playing in the foreground
+    DisposableEffect(keepScreenOn, mediaState.isPlaying, isAppStarted) {
+        val window = (context as? Activity)?.window
+        if (keepScreenOn && mediaState.isPlaying && isAppStarted) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     // Refresh native state when app resumes; pause frame loops when stopped.
@@ -464,6 +480,8 @@ fun HomeScreen() {
                                 animatedArtworkEnabled = animatedArtworkEnabled && !performanceMode,
                                 onArtworkClick = { showFullScreenArtwork = true },
                                 onSettingsClick = { showSettings = true },
+                                onNext = handleNext,
+                                onPrevious = handlePrevious,
                                 sharedTransitionScope = this@SharedTransitionLayout,
                                 animatedVisibilityScope = this@AnimatedContent,
                             )
@@ -609,6 +627,7 @@ fun HomeScreen() {
             LyricsSourceSheet(
                 providerOrder = providerOrder,
                 activeProviderLabel = lyricsData?.sourceProvider,
+                activeTimingType = lyricsData?.timingType,
                 loadingProviderId = switchingProviderId,
                 statusMessage = switchStatusMsg,
                 onSelectProvider = { providerId ->

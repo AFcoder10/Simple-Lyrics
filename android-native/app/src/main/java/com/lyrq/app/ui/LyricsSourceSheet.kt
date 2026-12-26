@@ -1,6 +1,7 @@
 package com.lyrq.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lyrq.app.core.LyricsTimingType
 import com.lyrq.app.data.providers.LyricsProviderCatalog
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,6 +41,7 @@ import com.lyrq.app.data.providers.LyricsProviderCatalog
 fun LyricsSourceSheet(
     providerOrder: List<String>,
     activeProviderLabel: String?,
+    activeTimingType: LyricsTimingType? = null,
     loadingProviderId: String?,
     statusMessage: String?,
     onSelectProvider: (String) -> Unit,
@@ -46,13 +49,15 @@ fun LyricsSourceSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val glassCardBorder = Color(0x1CFFFFFF)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF141416),
+        containerColor = Color(0xD9101014),
+        scrimColor = Color(0x66000000),
         contentColor = Color.White,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
             modifier = Modifier
@@ -87,8 +92,9 @@ fun LyricsSourceSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x16FFFFFF))
+                            .border(0.8.dp, glassCardBorder, RoundedCornerShape(14.dp))
                             .clickable(enabled = loadingProviderId == null, onClick = onSelectAuto)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -122,13 +128,15 @@ fun LyricsSourceSheet(
                     val meta = LyricsProviderCatalog.metaOf(id) ?: return@items
                     val isActive = activeProviderLabel == meta.displayName
                     val isLoading = loadingProviderId == id
-                    val bg = if (isActive) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f)
+                    val bg = if (isActive) Color(0x22FFFFFF) else Color(0x0DFFFFFF)
+                    val border = if (isActive) Color(0x381DB954) else Color(0x14FFFFFF)
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(bg)
+                            .border(0.8.dp, border, RoundedCornerShape(14.dp))
                             .clickable(enabled = loadingProviderId == null) { onSelectProvider(id) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -162,6 +170,29 @@ fun LyricsSourceSheet(
                                 modifier = Modifier.size(18.dp),
                             )
                         } else if (isActive) {
+                            val badgeLabel = when (activeTimingType) {
+                                LyricsTimingType.WORD -> "WORD"
+                                LyricsTimingType.LINE -> "LINE"
+                                LyricsTimingType.NONE -> "PLAIN"
+                                null -> null
+                            }
+                            if (badgeLabel != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0x261DB954))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        fontFamily = InterFont,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        color = Color(0xFF1DB954),
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                            }
                             Text(
                                 text = "ACTIVE",
                                 fontFamily = InterFont,

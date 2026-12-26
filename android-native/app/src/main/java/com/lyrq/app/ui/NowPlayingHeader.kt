@@ -8,6 +8,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,6 +18,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +39,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,18 +56,23 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyrq.app.core.MediaState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -76,11 +85,18 @@ fun NowPlayingHeader(
     animatedArtworkEnabled: Boolean = false,
     onArtworkClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onNext: () -> Unit = {},
+    onPrevious: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier,
 ) {
     val imageBitmap = remember(artwork) { artwork?.asImageBitmap() }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val currentOnNext by rememberUpdatedState(onNext)
+    val currentOnPrevious by rememberUpdatedState(onPrevious)
+    val swipeOffsetPx = remember { Animatable(0f) }
 
     val artworkSharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
@@ -102,7 +118,48 @@ fun NowPlayingHeader(
             .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(mediaState.isEmpty) {
+                    if (mediaState.isEmpty) return@pointerInput
+                    var totalDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            totalDrag += dragAmount
+                            val visual = (totalDrag * 0.32f).coerceIn(-68f, 68f)
+                            scope.launch { swipeOffsetPx.snapTo(visual) }
+                        },
+                        onDragEnd = {
+                            when {
+                                totalDrag < -110f -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentOnNext()
+                                }
+                                totalDrag > 110f -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentOnPrevious()
+                                }
+                            }
+                            scope.launch {
+                                swipeOffsetPx.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                swipeOffsetPx.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                                )
+                            }
+                        },
+                    )
+                }
+                .graphicsLayer { translationX = swipeOffsetPx.value },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Artwork thumbnail (200% larger: 136dp + minimal 6dp corner curve + live square video!)
@@ -212,9 +269,10 @@ fun NowPlayingHeader(
  * Uses draw-phase Offscreen DstIn fade: crisp left edge while resting, soft fades on both edges while moving.
  */
 @Composable
-private fun FadingMarqueeText(
+internal fun FadingMarqueeText(
     text: String,
     style: TextStyle,
+    centerWhenFits: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -236,11 +294,13 @@ private fun FadingMarqueeText(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { containerWidthPx = it.width },
+        contentAlignment = if (centerWhenFits && !overflows) Alignment.Center else Alignment.CenterStart,
     ) {
         if (!overflows) {
             Text(
                 text = text,
                 style = style,
+                textAlign = if (centerWhenFits) TextAlign.Center else TextAlign.Start,
                 maxLines = 1,
                 softWrap = false,
             )

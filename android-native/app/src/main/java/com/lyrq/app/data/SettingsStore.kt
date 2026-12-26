@@ -43,6 +43,9 @@ object SettingsStore {
     private val _parallaxStrength = MutableStateFlow(1f)
     val parallaxStrength: StateFlow<Float> = _parallaxStrength.asStateFlow()
 
+    private val _keepScreenOnEnabled = MutableStateFlow(true)
+    val keepScreenOnEnabled: StateFlow<Boolean> = _keepScreenOnEnabled.asStateFlow()
+
     private val _performanceModeEnabled = MutableStateFlow(false)
     val performanceModeEnabled: StateFlow<Boolean> = _performanceModeEnabled.asStateFlow()
 
@@ -109,6 +112,7 @@ object SettingsStore {
             _wordToWordHapticsEnabled.value = prefs.getBoolean("word_to_word_haptics_enabled", true)
             _parallaxEnabled.value = prefs.getBoolean("parallax_enabled", false)
             _parallaxStrength.value = prefs.getFloat("parallax_strength", 1f)
+            _keepScreenOnEnabled.value = prefs.getBoolean("keep_screen_on_enabled", true)
             _performanceModeEnabled.value = prefs.getBoolean("performance_mode_enabled", false)
             _animatedArtworkEnabled.value = prefs.getBoolean("animated_artwork_enabled", true)
             _showBackgroundInFullScreenArtwork.value =
@@ -177,6 +181,11 @@ object SettingsStore {
     fun setParallaxStrength(value: Float) {
         _parallaxStrength.value = value
         prefs.edit().putFloat("parallax_strength", value).apply()
+    }
+
+    fun setKeepScreenOnEnabled(value: Boolean) {
+        _keepScreenOnEnabled.value = value
+        prefs.edit().putBoolean("keep_screen_on_enabled", value).apply()
     }
 
     fun setPerformanceModeEnabled(value: Boolean) {

@@ -154,7 +154,7 @@ fun FullScreenArtwork(
     ) {
         val screenW = maxWidth
         val screenH = maxHeight
-        val cardSize = (screenW - 56.dp).coerceAtMost(360.dp)
+        val cardSize = (screenW - 32.dp).coerceAtMost(396.dp)
         val liveVideoHeight = screenW * (4f / 3f)
         val liveFadeHeight = (screenW * 0.56f).coerceIn(180.dp, 260.dp)
         val reflectionTop = (liveVideoHeight - liveFadeHeight - 24.dp).coerceIn(0.dp, screenH)
@@ -295,7 +295,7 @@ fun FullScreenArtwork(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = screenH * 0.22f),
+                    .padding(bottom = screenH * 0.20f),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(

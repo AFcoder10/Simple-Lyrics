@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -66,6 +67,7 @@ import com.lyrq.app.core.LyricsLineAlignment
 import com.lyrq.app.core.LyricsTimingType
 import com.lyrq.app.core.LyricsWord
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -219,6 +221,8 @@ private class DominoWaveTracker {
     fun isSettled(timeSec: Float): Boolean =
         samples.isEmpty() || (timeSec - lastScrollMoveSec) > (WAVE_STAGGER_SEC * WAVE_MAX_LINES + 0.16f)
 
+    fun hasPendingOffsets(): Boolean = smoothedDy.isNotEmpty()
+
     fun reset() {
         samples.clear()
         prevItemOffsets.clear()
@@ -350,6 +354,14 @@ fun LyricsView(
             return@LaunchedEffect
         }
         while (true) {
+            val now = waveTracker.nowSec()
+            if (!listState.isScrollInProgress &&
+                waveTracker.isSettled(now) &&
+                !waveTracker.hasPendingOffsets()
+            ) {
+                // Keep prevItemOffsets intact so waking up on the exact scroll frame never jumps.
+                snapshotFlow { listState.isScrollInProgress }.first { it }
+            }
             withFrameNanos { frameNs ->
                 waveTracker.recordVisibleItems(
                     visibleItems = listState.layoutInfo.visibleItemsInfo,

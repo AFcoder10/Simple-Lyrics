@@ -14,8 +14,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -113,13 +111,9 @@ fun FullScreenArtwork(
     var dragY by remember { mutableFloatStateOf(0f) }
     var dragX by remember { mutableFloatStateOf(0f) }
     val reflectionState = remember { mutableStateOf<Bitmap?>(null) }
-    val lastLiveUrl = remember { mutableStateOf<String?>(null) }
     val fluidEase = remember { CubicBezierEasing(0.32f, 0f, 0.22f, 1f) }
 
     LaunchedEffect(tallVideoUrl) {
-        if (!tallVideoUrl.isNullOrBlank()) {
-            lastLiveUrl.value = tallVideoUrl
-        }
         reflectionState.value = null
     }
 
@@ -195,23 +189,7 @@ fun FullScreenArtwork(
         val liveFadeHeight = (screenW * 0.56f).coerceIn(180.dp, 260.dp)
         val reflectionTop = (liveVideoHeight - liveFadeHeight - 24.dp).coerceIn(0.dp, screenH)
 
-        // Smooth stage transition across ALL song-switch combinations inside FullScreenArtwork:
-        // live <-> static, live <-> live, and static <-> static.
-        AnimatedContent(
-            targetState = isLive,
-            transitionSpec = {
-                if (targetState) {
-                    (fadeIn(tween(460, easing = fluidEase)) + scaleIn(tween(460, easing = fluidEase), initialScale = 1.03f)) togetherWith
-                        (fadeOut(tween(380, easing = fluidEase)) + scaleOut(tween(380, easing = fluidEase), targetScale = 1.04f))
-                } else {
-                    (fadeIn(tween(460, easing = fluidEase)) + scaleIn(tween(460, easing = fluidEase), initialScale = 0.94f)) togetherWith
-                        (fadeOut(tween(380, easing = fluidEase)) + scaleOut(tween(380, easing = fluidEase), targetScale = 1.03f))
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-            label = "fs_stage_mode",
-        ) { liveMode ->
-            if (liveMode) {
+        if (isLive) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Clean static artwork anchor for sharedBounds (never warps TextureView!).
                     // Only draw its bitmap while transitioning so steady live playback has zero overdraw.
@@ -330,7 +308,7 @@ fun FullScreenArtwork(
                                     )
                                 },
                         ) {
-                            val activeUrl = tallVideoUrl ?: lastLiveUrl.value
+                            val activeUrl = tallVideoUrl
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -420,8 +398,6 @@ fun FullScreenArtwork(
                     }
                 }
             }
-        }
-
         // 3. Tap / Pull-Down Dismiss / Swipe-to-Skip gesture layer
         Box(
             modifier = Modifier

@@ -54,8 +54,9 @@ fun LyricsSourceSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xD9101014),
-        scrimColor = Color(0x66000000),
+        containerColor = Color(0x6E101014),
+        scrimColor = Color(0x38000000),
+        tonalElevation = 0.dp,
         contentColor = Color.White,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
@@ -93,7 +94,7 @@ fun LyricsSourceSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0x16FFFFFF))
+                            .background(Color(0x1CFFFFFF))
                             .border(0.8.dp, glassCardBorder, RoundedCornerShape(14.dp))
                             .clickable(enabled = loadingProviderId == null, onClick = onSelectAuto)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -128,7 +129,7 @@ fun LyricsSourceSheet(
                     val meta = LyricsProviderCatalog.metaOf(id) ?: return@items
                     val isActive = activeProviderLabel == meta.displayName
                     val isLoading = loadingProviderId == id
-                    val bg = if (isActive) Color(0x22FFFFFF) else Color(0x0DFFFFFF)
+                    val bg = if (isActive) Color(0x26FFFFFF) else Color(0x12FFFFFF)
                     val border = if (isActive) Color(0x381DB954) else Color(0x14FFFFFF)
 
                     Row(

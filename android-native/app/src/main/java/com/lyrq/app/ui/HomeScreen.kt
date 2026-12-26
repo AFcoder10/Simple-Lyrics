@@ -352,8 +352,12 @@ fun HomeScreen() {
         visualPosMs = clock.positionMs
     }
     val handleSeekCommit: (Long) -> Unit = { ms ->
-        clock.updatePreview(ms)
-        clock.endPreview()
+        if (clock.isPreviewing) {
+            clock.updatePreview(ms)
+            clock.endPreview()
+        } else {
+            clock.beginSeek(ms)
+        }
         visualPosMs = clock.positionMs
         MediaNotificationListener.seekTo(ms)
     }

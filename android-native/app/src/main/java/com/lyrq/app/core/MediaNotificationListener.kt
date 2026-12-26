@@ -42,7 +42,7 @@ class MediaNotificationListener : NotificationListenerService() {
         private const val TRACK_START_POLL_INTERVAL_MS = 100L
         private const val SYNC_POLL_INTERVAL_MS = 500L
         private const val SEEK_CONFIRM_TIMEOUT_MS = 4_000L
-        private const val SEEK_CONFIRM_TOLERANCE_MS = 2_500L
+        private const val SEEK_CONFIRM_TOLERANCE_MS = 750L
 
         private val IN_BETWEEN_STATES = setOf(
             PlaybackState.STATE_BUFFERING,
@@ -767,7 +767,7 @@ class MediaNotificationListener : NotificationListenerService() {
     }
 
     private fun performSeekTo(positionMs: Long) {
-        val active = ensureActiveController() ?: return
+        val active = activeController ?: ensureActiveController() ?: return
         val actions = active.playbackState?.actions ?: 0L
         val canSeek = (actions and PlaybackState.ACTION_SEEK_TO) != 0L
         val duration = (active.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L)

@@ -157,12 +157,17 @@ object TtmlConverters {
     private val kuwoTokenRegex = Regex("""<(-?\d+),(-?\d+)>([^<]*)""")
     private val kuwoClockRegex = Regex("""^\[(\d+):(\d+)(?:\.(\d+))?]""")
     private val creditLineRegex = Regex(
-        """^\s*(?:作词|作曲|编曲|制作人|混音|母带|录音|监制|出品|发行|词版权|曲版权|版权|lyrics\s*by|composed\s*by|produced\s*by|written\s*by|arranged\s*by|mixed\s*by|mastered\s*by)\s*[:：]""",
+        """^\s*(?:作词|作曲|编曲|制作人|混音|母带|录音|监制|出品|发行|词版权|曲版权|版权|lyrics\s*by|composed\s*by|produced\s*by|written\s*by|arranged\s*by|mixed\s*by|mastered\s*by|writers?|lyricist|composer|producer|arranger|sample)\s*[:：]""",
         RegexOption.IGNORE_CASE,
     )
+    private val sectionHeaderRegex = Regex(
+        """^\s*[\[\(（【]\s*(?:intro|outro|verse|chorus|pre[- ]?chorus|post[- ]?chorus|hook|bridge|refrain|interlude|break|drop|instrumental|solo|skit|spoken)(?:\s*(?:\d+|[:：\-]\s*[^\]\)）】]+))?\s*[\]\)）】]\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val speakerCueRegex = Regex("""^\s*[^:：]{1,40}[:：]\s*$""")
     private val rightsNoticeRegex = Regex("""^[^:：]{0,20}版权[^:：]{0,8}[:：]""")
 
-    /** Returns true for metadata/credit lines injected at the start of CJK provider lyrics. */
+    /** Returns true for metadata/credit/section-header lines injected into provider lyrics. */
     fun isCreditOrMetaLine(
         text: String,
         startMs: Long = Long.MAX_VALUE,
@@ -171,7 +176,11 @@ object TtmlConverters {
     ): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return true
-        if (creditLineRegex.containsMatchIn(trimmed) || rightsNoticeRegex.containsMatchIn(trimmed)) return true
+        if (creditLineRegex.containsMatchIn(trimmed) ||
+            rightsNoticeRegex.containsMatchIn(trimmed) ||
+            sectionHeaderRegex.matches(trimmed) ||
+            speakerCueRegex.matches(trimmed)
+        ) return true
         if (startMs <= 2_500L && trimmed.contains(" - ")) {
             val nt = ProviderMatch.normalize(title)
             val na = ProviderMatch.normalize(artist)
@@ -737,7 +746,11 @@ object TtmlConverters {
         return wrapWordTtml(paragraphs)
     }
 
-    fun yrcToTtml(yrcText: String): String? {
+    fun yrcToTtml(
+        yrcText: String,
+        title: String? = null,
+        artist: String? = null,
+    ): String? {
         var offsetMs = 0L
         val barePunctRegex = Regex("""^[,.;:!?'"’”)\]]+\s*$""")
         val paragraphs = yrcText.lineSequence().mapNotNull { raw ->
@@ -760,7 +773,7 @@ object TtmlConverters {
             if (rawWords.isEmpty()) return@mapNotNull null
 
             val plainLine = rawWords.joinToString("") { it.third }
-            if (isCreditOrMetaLine(plainLine, start)) return@mapNotNull null
+            if (isCreditOrMetaLine(plainLine, start, title, artist)) return@mapNotNull null
 
             // Merge bare trailing punctuation tokens (e.g. "(50100,0,0), ") into the previous word
             // so commas/periods never break onto their own line or create 0ms flashes.

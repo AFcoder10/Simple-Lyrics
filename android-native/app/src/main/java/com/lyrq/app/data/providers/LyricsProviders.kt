@@ -421,6 +421,7 @@ object LyricsProviders {
             val s = songs.optJSONObject(i) ?: continue
             val name = s.optString("name")
             if (!ProviderMatch.sameTitle(name, req.title)) continue
+            if (hasVersionMismatch(name, req.title)) continue
             val durSec = (s.optLong("dt", s.optLong("duration", 0L)) / 1000L).toInt()
             if (!ProviderMatch.durationMatches(durSec, req.durationSec)) continue
             val artistsArr = s.optJSONArray("ar") ?: s.optJSONArray("artists")
@@ -439,13 +440,13 @@ object LyricsProviders {
         var lrcFallback: String? = null
         for (id in ids) {
             val raw = ProviderHttp.getText(
-                "https://music.163.com/api/song/lyric?os=pc&id=$id&lv=-1&kv=-1&tv=-1&yv=-1&rv=-1",
+                "https://music.163.com/api/song/lyric?os=pc&id=$id&lv=-1&yv=-1",
                 headers,
             ) ?: continue
             val root = JSONObject(raw)
             val yrc = root.optJSONObject("yrc")?.optString("lyric").orEmpty()
             if (yrc.isNotBlank()) {
-                TtmlConverters.yrcToTtml(yrc)?.let { return it }
+                TtmlConverters.yrcToTtml(yrc, req.title, req.artist)?.let { return it }
             }
             if (lrcFallback == null) {
                 val lrc = root.optJSONObject("lrc")?.optString("lyric").orEmpty()

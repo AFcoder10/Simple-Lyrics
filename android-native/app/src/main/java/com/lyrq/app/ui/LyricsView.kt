@@ -1084,6 +1084,9 @@ private fun WaveKaraokeWord(
                 }
 
                 val letterMidFill = letterProgress > 0.001f && letterProgress < 0.999f
+                // Keep Offscreen texture active while filling OR bouncing/settling so Skia scales
+                // a cached bitmap instead of re-hinting vector glyphs bit-by-bit at 120 Hz.
+                val letterNeedsLayer = letterMidFill || wave > 0.001f
                 val letterColor = when {
                     letterMidFill || letterProgress >= 0.999f -> Color.White
                     else -> Color.White.copy(alpha = inactiveAlpha)
@@ -1100,7 +1103,7 @@ private fun WaveKaraokeWord(
                     ),
                     modifier = Modifier
                         .graphicsLayer {
-                            compositingStrategy = if (letterMidFill) {
+                            compositingStrategy = if (letterNeedsLayer) {
                                 CompositingStrategy.Offscreen
                             } else {
                                 CompositingStrategy.Auto
@@ -1176,6 +1179,9 @@ private fun KaraokeWord(
         }
 
         val wordMidFill = progress > 0.001f && progress < 0.999f
+        // Keep Offscreen texture active while filling OR bouncing/settling so Skia scales
+        // a cached bitmap instead of re-hinting vector glyphs bit-by-bit at 120 Hz.
+        val wordNeedsLayer = wordMidFill || pulse > 0.001f
         val wordColor = when {
             wordMidFill || progress >= 0.999f -> Color.White
             else -> Color.White.copy(alpha = inactiveAlpha)
@@ -1192,7 +1198,7 @@ private fun KaraokeWord(
             ),
             modifier = Modifier
                 .graphicsLayer {
-                    compositingStrategy = if (wordMidFill) {
+                    compositingStrategy = if (wordNeedsLayer) {
                         CompositingStrategy.Offscreen
                     } else {
                         CompositingStrategy.Auto

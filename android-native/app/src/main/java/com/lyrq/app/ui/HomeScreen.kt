@@ -708,7 +708,10 @@ fun HomeScreen() {
         }
 
         // 2. Virtual 90° CW Landscape UI layer (sweeps in seamlessly with ZERO OS rotation glitch!)
-        val landPaneW = portH * 0.42f
+        val landLeftInset = maxOf(28.dp, savedStatusTop)
+        val rightCutoutPad = maxOf(14.dp, savedStatusTop)
+        val landRowW = portH - landLeftInset
+        val landPaneW = landRowW * 0.42f
         val landInnerW = landPaneW - 26.dp
         val landInnerH = portW - 20.dp
         val landBigSize = minOf(landInnerW - 6.dp, landInnerH - 66.dp).coerceAtLeast(116.dp)
@@ -719,7 +722,6 @@ fun HomeScreen() {
         val landTopBigY = ((landInnerH - landBigBlockH) / 2f).coerceAtLeast(0.dp)
         val landTopSmallY = ((landInnerH - landSmallBlockH) / 2f).coerceAtLeast(0.dp)
         val landArtTopY = 10.dp + landTopBigY + (landTopSmallY - landTopBigY) * controlsProgress
-        val rightCutoutPad = maxOf(14.dp, savedStatusTop)
 
         if (rotateProgress > 0.40f) {
             val landAlpha = ((rotateProgress - 0.42f) / 0.42f).coerceIn(0f, 1f)
@@ -774,7 +776,11 @@ fun HomeScreen() {
                         }
                     }
                 } else {
-                    Row(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = landLeftInset),
+                    ) {
                         LandscapeLeftPane(
                             mediaState = mediaState,
                             artwork = displayArtwork,
@@ -897,7 +903,7 @@ fun HomeScreen() {
             val portCy = savedStatusTop + 12.dp + portSize / 2f
 
             // Map landscape slot center back into unrotated portrait screen coordinates (+90° CW inverse)
-            val landCx = 14.dp + landInnerW / 2f
+            val landCx = landLeftInset + 14.dp + landInnerW / 2f
             val landCy = landArtTopY + landArtSize / 2f
             val landScreenCx = portW - landCy
             val landScreenCy = landCx

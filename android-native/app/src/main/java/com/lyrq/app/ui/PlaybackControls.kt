@@ -67,16 +67,16 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 // Pure-GPU Liquid Glass palette (zero backdrop blur passes -> zero frame drops on mid-range GPUs).
-private val GlassBaseFill = Color.Black.copy(alpha = 0.20f)
+private val GlassBaseFill = Color.White.copy(alpha = 0.08f)
 private val GlassSheenBrush = Brush.verticalGradient(
-    0.0f to Color.White.copy(alpha = 0.16f),
-    0.45f to Color.White.copy(alpha = 0.04f),
-    1.0f to Color.White.copy(alpha = 0.09f),
+    0.0f to Color.White.copy(alpha = 0.14f),
+    0.5f to Color.White.copy(alpha = 0.02f),
+    1.0f to Color.White.copy(alpha = 0.07f),
 )
 private val GlassRimBrush = Brush.verticalGradient(
-    0.0f to Color.White.copy(alpha = 0.34f),
-    0.5f to Color.White.copy(alpha = 0.09f),
-    1.0f to Color.White.copy(alpha = 0.22f),
+    0.0f to Color.White.copy(alpha = 0.28f),
+    0.5f to Color.White.copy(alpha = 0.06f),
+    1.0f to Color.White.copy(alpha = 0.18f),
 )
 private val FillGlossBrush = Brush.verticalGradient(
     0.0f to Color.White.copy(alpha = 0.42f),
@@ -145,7 +145,7 @@ fun PlaybackControls(
 
                 Row(
                     modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(34.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TransportButton(isNext = false) {
@@ -597,7 +597,7 @@ private fun GlassCircleButton(
 
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(40.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -671,25 +671,25 @@ private fun ResyncGlassButton(
         Canvas(modifier = Modifier.size(18.dp)) {
             val w = size.width
             val h = size.height
-            val sw = h * 0.11f
-            val c = Color.White.copy(alpha = 0.88f)
-            val pad = sw * 0.9f
+            val sw = h * 0.115f
+            val c = Color.White.copy(alpha = 0.90f)
+            val pad = sw * 1.1f
             drawArc(
                 color = c,
-                startAngle = -50f,
+                startAngle = -35f,
                 sweepAngle = 290f,
                 useCenter = false,
                 topLeft = Offset(pad, pad),
                 size = Size(w - pad * 2f, h - pad * 2f),
                 style = Stroke(width = sw, cap = StrokeCap.Round),
             )
-            // Arrowhead at end of top-right arc (~-50 deg)
-            val angle = -50.0 * PI / 180.0
+            // Crisp clockwise arrowhead pointing down-right at the -35° arc tip
+            val angle = -35.0 * PI / 180.0
             val r = (w - pad * 2f) * 0.5f
             val tipX = w * 0.5f + r * cos(angle).toFloat()
             val tipY = h * 0.5f + r * sin(angle).toFloat()
-            drawLine(c, Offset(tipX - w * 0.20f, tipY - h * 0.04f), Offset(tipX + w * 0.01f, tipY + h * 0.03f), strokeWidth = sw, cap = StrokeCap.Round)
-            drawLine(c, Offset(tipX + w * 0.01f, tipY - h * 0.21f), Offset(tipX + w * 0.01f, tipY + h * 0.03f), strokeWidth = sw, cap = StrokeCap.Round)
+            drawLine(c, Offset(tipX - w * 0.18f, tipY + h * 0.04f), Offset(tipX + w * 0.02f, tipY + h * 0.04f), strokeWidth = sw, cap = StrokeCap.Round)
+            drawLine(c, Offset(tipX + w * 0.02f, tipY - h * 0.18f), Offset(tipX + w * 0.02f, tipY + h * 0.04f), strokeWidth = sw, cap = StrokeCap.Round)
         }
     }
 }

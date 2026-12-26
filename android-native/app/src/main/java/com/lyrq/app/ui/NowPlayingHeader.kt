@@ -52,6 +52,8 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
@@ -85,6 +87,7 @@ fun NowPlayingHeader(
     animatedArtworkEnabled: Boolean = false,
     onArtworkClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onRotateClick: () -> Unit = {},
     onNext: () -> Unit = {},
     onPrevious: () -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
@@ -245,21 +248,41 @@ fun NowPlayingHeader(
             }
         }
 
-        // Settings gear anchored to the top-right corner, matching the soft glass controls style
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(Color(0x2E000000))
-                .border(0.8.dp, Color(0x16FFFFFF), CircleShape)
-                .clickable(onClick = onSettingsClick),
-            contentAlignment = Alignment.Center,
+        // Rotate + Settings soft glass buttons anchored to the top-right corner
+        Row(
+            modifier = Modifier.align(Alignment.TopEnd),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            GearIcon(
-                color = Color.White.copy(alpha = 0.78f),
-                modifier = Modifier.size(19.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x2E000000))
+                    .border(0.8.dp, Color(0x16FFFFFF), CircleShape)
+                    .clickable(onClick = onRotateClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                RotateScreenIcon(
+                    color = Color.White.copy(alpha = 0.78f),
+                    toPortrait = false,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x2E000000))
+                    .border(0.8.dp, Color(0x16FFFFFF), CircleShape)
+                    .clickable(onClick = onSettingsClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                GearIcon(
+                    color = Color.White.copy(alpha = 0.78f),
+                    modifier = Modifier.size(19.dp),
+                )
+            }
         }
     }
 }
@@ -366,6 +389,40 @@ internal fun FadingMarqueeText(
                         }
                     },
             )
+        }
+    }
+}
+
+@Composable
+internal fun RotateScreenIcon(
+    color: Color,
+    toPortrait: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = size.minDimension * 0.11f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        // Draw target orientation frame (landscape when in portrait, portrait when in landscape)
+        if (toPortrait) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.24f, h * 0.10f),
+                size = androidx.compose.ui.geometry.Size(w * 0.52f, h * 0.80f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.12f, w * 0.12f),
+                style = stroke,
+            )
+            drawLine(color, Offset(w * 0.42f, h * 0.76f), Offset(w * 0.58f, h * 0.76f), strokeWidth = sw, cap = StrokeCap.Round)
+        } else {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.10f, h * 0.24f),
+                size = androidx.compose.ui.geometry.Size(w * 0.80f, h * 0.52f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(h * 0.12f, h * 0.12f),
+                style = stroke,
+            )
+            drawLine(color, Offset(w * 0.76f, h * 0.42f), Offset(w * 0.76f, h * 0.58f), strokeWidth = sw, cap = StrokeCap.Round)
         }
     }
 }

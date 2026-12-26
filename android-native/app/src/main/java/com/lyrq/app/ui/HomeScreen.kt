@@ -17,6 +17,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -490,6 +491,13 @@ fun HomeScreen() {
         }
     }
 
+    val fullScreenTransition = updateTransition(
+        targetState = showFullScreenArtwork && !mediaState.isEmpty,
+        label = "fs_art_tx",
+    )
+    // True throughout opening, viewing, AND closing FullScreenArtwork so sharedBounds keeps its source bitmap.
+    val fsActive = fullScreenTransition.currentState || fullScreenTransition.targetState
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val portW = maxWidth
         val portH = maxHeight
@@ -512,8 +520,8 @@ fun HomeScreen() {
             parallaxState = parallaxState,
         )
 
-        // 1. Portrait UI layer (fades out cleanly before midpoint of 90° morph)
-        if (rotateProgress < 0.999f) {
+        // 1. Portrait UI layer (unmounts cleanly at 0.38 so GPU never blurs two LyricsViews simultaneously)
+        if (rotateProgress < 0.38f) {
             val portAlpha = (1f - rotateProgress / 0.36f).coerceIn(0f, 1f)
             val portScale = 1f - 0.04f * rotateProgress
             Box(
@@ -526,12 +534,10 @@ fun HomeScreen() {
                     },
             ) {
                 SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-                    AnimatedContent(
-                        targetState = showFullScreenArtwork && !mediaState.isEmpty,
+                    fullScreenTransition.AnimatedContent(
                         transitionSpec = {
                             fadeIn(tween(460)) togetherWith fadeOut(tween(420))
                         },
-                        label = "artwork_morph",
                     ) { isFullScreen ->
                         if (isFullScreen) {
                             FullScreenArtwork(
@@ -579,7 +585,7 @@ fun HomeScreen() {
                                         artwork = displayArtwork,
                                         squareVideoUrl = squareArtworkUrl,
                                         animatedArtworkEnabled = animatedArtworkEnabled && !performanceMode,
-                                        hideArtworkSlot = !mediaState.isEmpty && !showFullScreenArtwork,
+                                        hideArtworkSlot = !mediaState.isEmpty && !fsActive,
                                         onArtworkClick = { showFullScreenArtwork = true },
                                         onSettingsClick = { showSettings = true },
                                         onRotateClick = { isLandscape = true },
@@ -715,7 +721,7 @@ fun HomeScreen() {
         val landArtTopY = 10.dp + landTopBigY + (landTopSmallY - landTopBigY) * controlsProgress
         val rightCutoutPad = maxOf(14.dp, savedStatusTop)
 
-        if (rotateProgress > 0.001f) {
+        if (rotateProgress > 0.40f) {
             val landAlpha = ((rotateProgress - 0.42f) / 0.42f).coerceIn(0f, 1f)
             val landScale = 0.96f + 0.04f * landAlpha
             Box(
@@ -884,8 +890,8 @@ fun HomeScreen() {
             }
         }
 
-        // 3. Single continuous Hero Artwork (glides, rotates 90°, subtle 3D flip swoosh, live square video never stops!)
-        if (!mediaState.isEmpty && !showFullScreenArtwork) {
+        // 3. Single continuous Hero Artwork (fixed layout size + GPU scale/rotate -> zero relayout/shadow churn!)
+        if (!mediaState.isEmpty && !fsActive) {
             val portSize = 136.dp
             val portCx = 20.dp + portSize / 2f
             val portCy = savedStatusTop + 12.dp + portSize / 2f
@@ -901,13 +907,14 @@ fun HomeScreen() {
             val heroCy = portCy + (landScreenCy - portCy) * rotateProgress
             val flipWave = sin(rotateProgress * PI).toFloat()
             val heroBmp = remember(displayArtwork) { displayArtwork?.asImageBitmap() }
+            val heroScale = (heroSize / landBigSize).coerceAtLeast(0.1f)
 
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .requiredSize(heroSize)
+                    .requiredSize(landBigSize)
                     .graphicsLayer {
-                        val half = heroSize.toPx() * 0.5f
+                        val half = landBigSize.toPx() * 0.5f
                         var tx = heroCx.toPx() - half
                         var ty = heroCy.toPx() - half
                         if (fgStrength > 0f) {
@@ -916,10 +923,12 @@ fun HomeScreen() {
                         }
                         translationX = tx
                         translationY = ty
+                        scaleX = heroScale
+                        scaleY = heroScale
                         rotationZ = 90f * rotateProgress
                         rotationY = flipWave * 32f
                         cameraDistance = 14f * density
-                        shadowElevation = (8f + flipWave * 18f + 10f * rotateProgress).dp.toPx()
+                        shadowElevation = 14.dp.toPx()
                         shape = RoundedCornerShape(6.dp)
                         clip = true
                     }

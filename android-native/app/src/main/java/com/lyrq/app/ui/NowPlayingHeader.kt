@@ -166,11 +166,11 @@ fun NowPlayingHeader(
                 .graphicsLayer { translationX = swipeOffsetPx.value },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Artwork thumbnail slot (136dp + 6dp curve; hidden visually when the flying HeroArtwork renders on top)
+            // Artwork thumbnail slot (136dp + 6dp curve; ALWAYS keeps sharedBounds for FullScreen expand/shrink)
             Box(
                 modifier = Modifier
                     .size(136.dp)
-                    .then(if (hideArtworkSlot) Modifier else artworkSharedMod)
+                    .then(artworkSharedMod)
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (hideArtworkSlot) Color.Transparent else Color.White.copy(alpha = 0.1f))
                     .clickable(enabled = !mediaState.isEmpty, onClick = onArtworkClick),

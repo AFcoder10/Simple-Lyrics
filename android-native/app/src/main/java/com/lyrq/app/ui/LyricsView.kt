@@ -833,8 +833,6 @@ private fun LyricsLineItem(
 
     val interactionSource = remember { MutableInteractionSource() }
 
-    val useOuterLayerAlpha = timingType != LyricsTimingType.WORD || displayWords.isEmpty()
-
     Column(
         horizontalAlignment = if (isRight) Alignment.End else Alignment.Start,
         modifier = Modifier
@@ -844,7 +842,6 @@ private fun LyricsLineItem(
                 scaleX = scale
                 scaleY = scale
                 translationY = dominoOffsetProvider()
-                if (useOuterLayerAlpha) alpha = lineAlpha
                 transformOrigin = TransformOrigin(if (isRight) 1f else 0f, 0.5f)
                 clip = false
             }
@@ -981,7 +978,7 @@ private fun LyricsLineItem(
                 text = displayText,
                 style = TextStyle(
                     fontFamily = HeavyFont,
-                    color = Color.White,
+                    color = Color.White.copy(alpha = lineAlpha),
                     fontSize = effectiveSize.sp,
                     lineHeight = lineHeight.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -1004,7 +1001,7 @@ private fun LyricsLineItem(
             Text(
                 text = displayText,
                 fontFamily = HeavyFont,
-                color = Color.White,
+                color = Color.White.copy(alpha = lineAlpha),
                 fontSize = effectiveSize.sp,
                 lineHeight = lineHeight.sp,
                 fontWeight = FontWeight.ExtraBold,

@@ -484,6 +484,17 @@ object LyricsProviders {
     }
 
     // 10. LRCLIB — Word / Line Lyricsfile YAML first, then LRC fallback (plain lyrics disallowed)
+    private val lrclibLineStartRegex = Regex("""(?m)^- text:""")
+    private val lrclibEndMsRegex = Regex("""(?m)^\s+end_ms:""")
+    private val albumParenRegex = Regex("""\s*[\(\[][^)\]]*[\)\]]\s*""")
+
+    private fun hasPerWordEndMs(yaml: String): Boolean {
+        if (!yaml.contains("words:")) return false
+        val lineCount = lrclibLineStartRegex.findAll(yaml).count()
+        val endCount = lrclibEndMsRegex.findAll(yaml).count()
+        return endCount > lineCount + 2
+    }
+
     private fun fetchLrclib(req: ProviderLookupRequest): String? {
         val headers = mapOf("User-Agent" to "Lyrq/1.0 (Android; com.lyrq.app)")
 
@@ -503,25 +514,39 @@ object LyricsProviders {
             return null
         }
 
-        val url = buildString {
-            append("https://lrclib.net/api/get")
-            append("?artist_name=").append(ProviderHttp.encode(req.artist))
-            append("&track_name=").append(ProviderHttp.encode(req.title))
-            if (!req.album.isNullOrBlank()) append("&album_name=").append(ProviderHttp.encode(req.album))
-            if (req.durationSec > 0) append("&duration=").append(req.durationSec)
+        fun getByAlbum(album: String?): JSONObject? {
+            val url = buildString {
+                append("https://lrclib.net/api/get")
+                append("?artist_name=").append(ProviderHttp.encode(req.artist))
+                append("&track_name=").append(ProviderHttp.encode(req.title))
+                if (!album.isNullOrBlank()) append("&album_name=").append(ProviderHttp.encode(album))
+                if (req.durationSec > 0) append("&duration=").append(req.durationSec)
+            }
+            return ProviderHttp.getText(url, headers)
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
         }
-        ProviderHttp.getText(url, headers)
-            ?.let { runCatching { JSONObject(it) }.getOrNull() }
-            ?.let { parseCandidate(it) }
-            ?.let { return it }
 
-        // Fallback to /api/search when /api/get misses due to slight album/duration mismatch.
+        var bestFallbackTtml: String? = null
+        val cleanedAlbum = req.album?.replace(albumParenRegex, " ")?.trim()?.takeIf { it.isNotEmpty() }
+        val albumsToTry = listOfNotNull(req.album, cleanedAlbum?.takeIf { it != req.album })
+        for (alb in albumsToTry.ifEmpty { listOf(null) }) {
+            val root = getByAlbum(alb) ?: continue
+            val lf = if (!root.isNull("lyricsfile")) root.optString("lyricsfile") else ""
+            if (hasPerWordEndMs(lf)) {
+                parseCandidate(root)?.let { return it }
+            }
+            if (bestFallbackTtml == null) {
+                bestFallbackTtml = parseCandidate(root)
+            }
+        }
+
+        // Search fallback prefers true per-word end_ms > word-start YAML > line YAML > LRC.
         val searchUrl = "https://lrclib.net/api/search" +
             "?track_name=${ProviderHttp.encode(req.title)}" +
             "&artist_name=${ProviderHttp.encode(req.artist)}"
-        val arrRaw = ProviderHttp.getText(searchUrl, headers) ?: return null
-        val hits = runCatching { JSONArray(arrRaw) }.getOrNull() ?: return null
-        val ranked = mutableListOf<Triple<Int, Double, JSONObject>>()
+        val arrRaw = ProviderHttp.getText(searchUrl, headers) ?: return bestFallbackTtml
+        val hits = runCatching { JSONArray(arrRaw) }.getOrNull() ?: return bestFallbackTtml
+        val ranked = mutableListOf<Triple<Int, Int, Pair<Double, JSONObject>>>()
         for (i in 0 until hits.length()) {
             val h = hits.optJSONObject(i) ?: continue
             val t = h.optString("trackName").ifBlank { h.optString("name") }
@@ -534,18 +559,23 @@ object LyricsProviders {
             val lf = if (!h.isNull("lyricsfile")) h.optString("lyricsfile") else ""
             val hasSynced = !h.isNull("syncedLyrics") && h.optString("syncedLyrics").isNotBlank()
             val tier = when {
-                lf.contains("words:") -> 0
-                lf.isNotBlank() -> 1
-                hasSynced -> 2
+                hasPerWordEndMs(lf) -> 0
+                lf.contains("words:") -> 1
+                lf.isNotBlank() -> 2
+                hasSynced -> 3
                 else -> continue // Never accept plain-only results.
             }
-            ranked.add(Triple(tier, diff, h))
+            val albScore = if (!cleanedAlbum.isNullOrBlank() &&
+                ProviderMatch.sameTitle(h.optString("albumName"), cleanedAlbum)
+            ) 0 else 1
+            ranked.add(Triple(tier, albScore, diff to h))
         }
-        ranked.sortWith(compareBy({ it.first }, { it.second }))
-        for ((_, _, cand) in ranked.take(3)) {
-            parseCandidate(cand)?.let { return it }
+        ranked.sortWith(compareBy({ it.first }, { it.second }, { it.third.first }))
+        for ((tier, _, pair) in ranked.take(3)) {
+            if (tier > 0 && bestFallbackTtml != null) break
+            parseCandidate(pair.second)?.let { return it }
         }
-        return null
+        return bestFallbackTtml
     }
 
     private fun findCrlfCrlf(bytes: ByteArray): Int {

@@ -598,14 +598,37 @@ object TtmlConverters {
             val body = if (line.words.isNotEmpty()) {
                 val wordList = line.words.sortedBy { it.startMs ?: 0L }
                 wordList.mapIndexedNotNull { wIdx, w ->
-                    val ws = ((w.startMs ?: start) + globalOffsetMs).coerceAtLeast(0L)
+                    var ws = ((w.startMs ?: start) + globalOffsetMs).coerceAtLeast(0L)
                     val nextWs = if (wIdx + 1 < wordList.size) {
                         ((wordList[wIdx + 1].startMs ?: ws) + globalOffsetMs).coerceAtLeast(ws)
                     } else {
                         lineEnd
                     }
-                    val we = w.endMs?.let { (it + globalOffsetMs).coerceAtLeast(ws) } ?: nextWs
-                    formatSpan(ws, maxOf(ws + 50L, we), w.text)
+                    // Fix common crowd-upload bug where the very first word is stamped 0ms during a long intro.
+                    if (wIdx == 0 && ws == 0L && nextWs >= 3_000L && start >= 2_000L) {
+                        ws = maxOf(start, nextWs - 450L)
+                    }
+                    val explicitEnd = w.endMs
+                    val we = if (explicitEnd != null) {
+                        maxOf(ws + 10L, (explicitEnd + globalOffsetMs).coerceAtLeast(ws))
+                    } else {
+                        val coreLen = w.text.count { it.isLetterOrDigit() }
+                        val gapMs = (nextWs - ws).coerceAtLeast(0L)
+                        val inferredEnd = if (wIdx + 1 < wordList.size) {
+                            // Preserve real pauses/breaths instead of stretching short words across silence.
+                            if (gapMs <= 520L) {
+                                nextWs
+                            } else {
+                                val naturalMs = (coreLen * 85L + 170L).coerceIn(220L, 580L)
+                                minOf(nextWs, ws + naturalMs)
+                            }
+                        } else {
+                            val naturalLastMs = (coreLen * 110L + 320L).coerceIn(360L, 1_250L)
+                            minOf(lineEnd, ws + naturalLastMs)
+                        }
+                        maxOf(ws + 10L, minOf(inferredEnd, maxOf(ws + 10L, nextWs)))
+                    }
+                    formatSpan(ws, we, w.text)
                 }.joinToString("").ifBlank { xml(line.text.trim()) }
             } else {
                 xml(line.text.trim())

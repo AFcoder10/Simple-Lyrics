@@ -674,7 +674,7 @@ fun HomeScreen() {
                                             modifier = Modifier
                                                 .align(Alignment.BottomCenter)
                                                 .fillMaxWidth()
-                                                .height(175.dp)
+                                                .height(96.dp)
                                                 .pointerInput(Unit) {
                                                     detectTapGestures { registerInteraction() }
                                                 },
@@ -855,42 +855,54 @@ fun HomeScreen() {
                     }
                 }
 
-                // Soft glass Rotate + Settings buttons anchored top-right over the lyrics pane
+                // Soft glass Rotate + Settings buttons (44dp touch targets, 36dp visual circles)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 12.dp, end = rightCutoutPad),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(top = 8.dp, end = rightCutoutPad),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x2E000000))
-                            .border(0.8.dp, Color(0x16FFFFFF), CircleShape)
+                            .size(44.dp)
                             .clickable { isLandscape = false },
                         contentAlignment = Alignment.Center,
                     ) {
-                        RotateScreenIcon(
-                            color = Color.White.copy(alpha = 0.78f),
-                            toPortrait = true,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x2E000000))
+                                .border(0.8.dp, Color(0x16FFFFFF), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            RotateScreenIcon(
+                                color = Color.White.copy(alpha = 0.78f),
+                                toPortrait = true,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x2E000000))
-                            .border(0.8.dp, Color(0x16FFFFFF), CircleShape)
+                            .size(44.dp)
                             .clickable { showSettings = true },
                         contentAlignment = Alignment.Center,
                     ) {
-                        GearIcon(
-                            color = Color.White.copy(alpha = 0.78f),
-                            modifier = Modifier.size(19.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x2E000000))
+                                .border(0.8.dp, Color(0x16FFFFFF), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            GearIcon(
+                                color = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                 }
             }

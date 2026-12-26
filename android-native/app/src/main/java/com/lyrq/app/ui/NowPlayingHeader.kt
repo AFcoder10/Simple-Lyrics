@@ -124,45 +124,6 @@ fun NowPlayingHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(mediaState.isEmpty) {
-                    if (mediaState.isEmpty) return@pointerInput
-                    var totalDrag = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { totalDrag = 0f },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            totalDrag += dragAmount
-                            val visual = (totalDrag * 0.32f).coerceIn(-68f, 68f)
-                            scope.launch { swipeOffsetPx.snapTo(visual) }
-                        },
-                        onDragEnd = {
-                            when {
-                                totalDrag < -110f -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    currentOnNext()
-                                }
-                                totalDrag > 110f -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    currentOnPrevious()
-                                }
-                            }
-                            scope.launch {
-                                swipeOffsetPx.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
-                                )
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch {
-                                swipeOffsetPx.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
-                                )
-                            }
-                        },
-                    )
-                }
                 .graphicsLayer { translationX = swipeOffsetPx.value },
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -171,6 +132,45 @@ fun NowPlayingHeader(
                 modifier = Modifier
                     .size(136.dp)
                     .then(artworkSharedMod)
+                    .pointerInput(mediaState.isEmpty) {
+                        if (mediaState.isEmpty) return@pointerInput
+                        var totalDrag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDrag += dragAmount
+                                val visual = (totalDrag * 0.32f).coerceIn(-68f, 68f)
+                                scope.launch { swipeOffsetPx.snapTo(visual) }
+                            },
+                            onDragEnd = {
+                                when {
+                                    totalDrag < -110f -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnNext()
+                                    }
+                                    totalDrag > 110f -> {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentOnPrevious()
+                                    }
+                                }
+                                scope.launch {
+                                    swipeOffsetPx.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                                    )
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch {
+                                    swipeOffsetPx.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                                    )
+                                }
+                            },
+                        )
+                    }
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (hideArtworkSlot) Color.Transparent else Color.White.copy(alpha = 0.1f))
                     .clickable(enabled = !mediaState.isEmpty, onClick = onArtworkClick),
@@ -251,40 +251,52 @@ fun NowPlayingHeader(
             }
         }
 
-        // Rotate + Settings soft glass buttons anchored to the top-right corner
+        // Rotate + Settings soft glass buttons (44dp touch targets, 36dp visual circles)
         Row(
             modifier = Modifier.align(Alignment.TopEnd),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x2E000000))
-                    .border(0.8.dp, Color(0x16FFFFFF), CircleShape)
+                    .size(44.dp)
                     .clickable(onClick = onRotateClick),
                 contentAlignment = Alignment.Center,
             ) {
-                RotateScreenIcon(
-                    color = Color.White.copy(alpha = 0.78f),
-                    toPortrait = false,
-                    modifier = Modifier.size(18.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x2E000000))
+                        .border(0.8.dp, Color(0x16FFFFFF), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    RotateScreenIcon(
+                        color = Color.White.copy(alpha = 0.78f),
+                        toPortrait = false,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x2E000000))
-                    .border(0.8.dp, Color(0x16FFFFFF), CircleShape)
+                    .size(44.dp)
                     .clickable(onClick = onSettingsClick),
                 contentAlignment = Alignment.Center,
             ) {
-                GearIcon(
-                    color = Color.White.copy(alpha = 0.78f),
-                    modifier = Modifier.size(19.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x2E000000))
+                        .border(0.8.dp, Color(0x16FFFFFF), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GearIcon(
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
         }
     }

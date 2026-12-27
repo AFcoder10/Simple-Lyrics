@@ -562,8 +562,8 @@ fun HomeScreen() {
         MediaNotificationListener.seekTo(ms)
     }
 
-    // Prefetch & cache upcoming track artwork BEFORE the 15s Up Next window so the cover
-    // is already ready to show and instant when the next song starts playing.
+    // Up Next artwork: reuse verified cache if already played; otherwise fetch a preview
+    // WITHOUT writing to RAM/disk cache so Now Playing always fetches & caches with full metadata.
     LaunchedEffect(upNextEnabled, nextQueueTrack?.title, nextQueueTrack?.artist) {
         val next = nextQueueTrack
         nextTrackArtwork = null
@@ -580,14 +580,14 @@ fun HomeScreen() {
             return@LaunchedEffect
         }
 
-        val fetched = withContext(Dispatchers.IO) {
-            ArtworkRepository.fetchArtwork(context, next.title, next.artist)
+        val previewBytes = withContext(Dispatchers.IO) {
+            ArtworkRepository.fetchArtworkPreview(next.title, next.artist)
         }
-        val fetchedBmp = fetched?.largeBytes?.let { bytes ->
+        val previewBmp = previewBytes?.let { bytes ->
             withContext(Dispatchers.Default) { decodeSampledBitmap(bytes, maxDimPx = 320) }
         }
-        if (fetchedBmp != null) {
-            nextTrackArtwork = fetchedBmp
+        if (previewBmp != null) {
+            nextTrackArtwork = previewBmp
         }
     }
 

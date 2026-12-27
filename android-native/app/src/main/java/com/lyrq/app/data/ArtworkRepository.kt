@@ -366,6 +366,29 @@ object ArtworkRepository {
         }
     }
 
+    /**
+     * Fetches a preview artwork bitmap for Up Next ONLY — never writes to RAM or disk cache,
+     * so an album-less queue lookup can never poison the track's verified Now Playing cover.
+     */
+    suspend fun fetchArtworkPreview(
+        songName: String,
+        artistName: String,
+    ): ByteArray? {
+        val effectiveSong = songName.trim()
+        val effectiveArtist = artistName.trim()
+        if (effectiveSong.isEmpty() || effectiveArtist.isEmpty() || effectiveSong == MediaState.NO_MEDIA_TITLE) {
+            return null
+        }
+        val staticJson = postStaticArtwork(effectiveSong, effectiveArtist, null, null, null, null) ?: return null
+        val staticUrl = staticJson.optNonEmpty("static_artwork_url")
+            ?: staticJson.optNonEmpty("artwork_url")
+        val sizes = staticJson.optJSONObject("static_artworks")?.optJSONObject("sizes")
+        val preferredUrl = staticJson.optNonEmpty("custom_size_url")
+            ?: sizes?.optNonEmpty("600x600")
+        return (preferredUrl?.let { downloadBytes(it) })
+            ?: (staticUrl?.let { downloadAtSize(it, 300) })
+    }
+
     fun clearMemoryCache() {
         synchronized(memoryCache) { memoryCache.clear() }
     }

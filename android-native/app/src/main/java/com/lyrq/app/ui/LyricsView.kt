@@ -431,7 +431,7 @@ fun LyricsView(
     }
 
     LaunchedEffect(manualScrollPause, scrollFocusIndex, viewportHeightPx) {
-        if (!manualScrollPause || isUserDragging || viewportHeightPx <= 0) return@LaunchedEffect
+        if (!manualScrollPause || isUserDragging || listState.isScrollInProgress || viewportHeightPx <= 0) return@LaunchedEffect
         val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == scrollFocusIndex }
             ?: return@LaunchedEffect
         val topZone = viewportHeightPx * 0.08f

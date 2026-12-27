@@ -3,6 +3,7 @@ package com.lyrq.app.ui
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -187,8 +188,11 @@ fun HomeScreen() {
     }
 
     // Immersive sticky fullscreen in landscape: auto-hide status bar + bottom nav bar (swipe to peek)
+    // and exclude a 196dp thumb band per portrait edge (Android's 200dp/edge cap) so
+    // EdgeBackGestureHandler stops hijacking vertical scrolls over landscape lyrics.
     DisposableEffect(isLandscape, isAppStarted) {
         val window = (context as? Activity)?.window
+        val decorView = window?.decorView
         if (window != null) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.systemBarsBehavior =
@@ -199,7 +203,31 @@ fun HomeScreen() {
                 controller.show(WindowInsetsCompat.Type.systemBars())
             }
         }
+        fun applyExclusion(v: android.view.View) {
+            if (v.width <= 0 || v.height <= 0) return
+            val density = v.resources.displayMetrics.density
+            val edgePx = (48f * density).toInt()
+            val bandH = (196f * density).toInt().coerceAtMost(v.height)
+            val top = ((v.height * 0.64f) - bandH * 0.5f).toInt().coerceIn(0, v.height - bandH)
+            v.systemGestureExclusionRects = listOf(
+                Rect(0, top, edgePx, top + bandH),
+                Rect(v.width - edgePx, top, v.width, top + bandH),
+            )
+        }
+        val layoutListener = if (isLandscape && isAppStarted && decorView != null) {
+            android.view.View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                applyExclusion(v)
+            }.also { listener ->
+                decorView.addOnLayoutChangeListener(listener)
+                applyExclusion(decorView)
+            }
+        } else {
+            decorView?.systemGestureExclusionRects = emptyList()
+            null
+        }
         onDispose {
+            if (layoutListener != null) decorView?.removeOnLayoutChangeListener(layoutListener)
+            decorView?.systemGestureExclusionRects = emptyList()
             if (window != null && isLandscape) {
                 WindowCompat.getInsetsController(window, window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())

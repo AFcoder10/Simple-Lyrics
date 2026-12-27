@@ -542,75 +542,73 @@ object LyricsProviders {
     private fun fetchQqMusic(req: ProviderLookupRequest): String? {
         val headers = mapOf("Referer" to "https://y.qq.com/")
         val queries = listOf("${req.artist} ${req.title}", req.title).distinct()
-        var items: JSONArray? = null
+        val nt = ProviderMatch.normalize(req.title)
+        val matched = mutableListOf<Triple<Int, Int, String>>()
+        val seenMids = mutableSetOf<String>()
         for (query in queries) {
             val sbRaw = ProviderHttp.getText(
                 "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=${ProviderHttp.encode(query)}&format=json",
                 headers,
             ) ?: continue
-            val candidateItems = runCatching {
+            val songItems = runCatching {
                 JSONObject(sbRaw).optJSONObject("data")?.optJSONObject("song")?.optJSONArray("itemlist")
-            }.getOrNull()
-            if (candidateItems != null && candidateItems.length() > 0) {
-                items = candidateItems
-                break
-            }
-        }
-        val songItems = items ?: return null
+            }.getOrNull() ?: continue
+            if (songItems.length() == 0) continue
 
-        val mids = JSONArray()
-        val types = JSONArray()
-        for (i in 0 until songItems.length()) {
-            val mid = songItems.optJSONObject(i)?.optString("mid").orEmpty()
-            if (mid.isNotBlank()) {
-                mids.put(mid)
-                types.put(0)
-            }
-        }
-        if (mids.length() == 0) return null
-
-        val detailsBody = JSONObject()
-            .put("comm", JSONObject().put("ct", "19").put("cv", "1859").put("uin", "0"))
-            .put(
-                "req_1",
-                JSONObject()
-                    .put("module", "music.trackInfo.UniformRuleCtrl")
-                    .put("method", "CgiGetTrackInfo")
-                    .put("param", JSONObject().put("types", types).put("mids", mids)),
-            )
-            .toString()
-        val detailsRaw = ProviderHttp.postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", detailsBody, headers) ?: return null
-        val tracks = JSONObject(detailsRaw)
-            .optJSONObject("req_1")
-            ?.optJSONObject("data")
-            ?.optJSONArray("tracks")
-            ?: return null
-
-        val nt = ProviderMatch.normalize(req.title)
-        val matched = mutableListOf<Triple<Int, Int, String>>()
-        for (i in 0 until tracks.length()) {
-            val t = tracks.optJSONObject(i) ?: continue
-            val name = t.optString("name")
-            val mid = t.optString("mid")
-            if (mid.isBlank() || !ProviderMatch.sameTitle(name, req.title)) continue
-            if (hasVersionMismatch(name, req.title)) continue
-            val dur = t.optInt("interval", 0)
-            if (!ProviderMatch.durationMatches(dur, req.durationSec, toleranceSec = 8)) continue
-            val singersArr = t.optJSONArray("singer")
-            val singerStr = buildString {
-                if (singersArr != null) {
-                    for (j in 0 until singersArr.length()) {
-                        append(singersArr.optJSONObject(j)?.optString("name").orEmpty()).append(' ')
-                    }
+            val mids = JSONArray()
+            val types = JSONArray()
+            for (i in 0 until songItems.length()) {
+                val mid = songItems.optJSONObject(i)?.optString("mid").orEmpty()
+                if (mid.isNotBlank() && seenMids.add(mid)) {
+                    mids.put(mid)
+                    types.put(0)
                 }
             }
-            val artistHit = ProviderMatch.sameArtist(singerStr, req.artist)
-            val exact = if (ProviderMatch.normalize(name) == nt) 0 else 1
-            val diff = if (req.durationSec > 0 && dur > 0) abs(dur - req.durationSec) else 0
-            // Allow artist alias mismatch (e.g. "Kanye West" <-> "Ye (侃爷)") only for exact multi-word titles within ±2s.
-            if (!artistHit && !(exact == 0 && diff <= 2 && nt.contains(' '))) continue
-            matched.add(Triple(if (artistHit) 0 else 1, exact * 100 + diff, mid))
+            if (mids.length() == 0) continue
+
+            val detailsBody = JSONObject()
+                .put("comm", JSONObject().put("ct", "19").put("cv", "1859").put("uin", "0"))
+                .put(
+                    "req_1",
+                    JSONObject()
+                        .put("module", "music.trackInfo.UniformRuleCtrl")
+                        .put("method", "CgiGetTrackInfo")
+                        .put("param", JSONObject().put("types", types).put("mids", mids)),
+                )
+                .toString()
+            val detailsRaw = ProviderHttp.postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", detailsBody, headers) ?: continue
+            val tracks = JSONObject(detailsRaw)
+                .optJSONObject("req_1")
+                ?.optJSONObject("data")
+                ?.optJSONArray("tracks")
+                ?: continue
+
+            for (i in 0 until tracks.length()) {
+                val t = tracks.optJSONObject(i) ?: continue
+                val name = t.optString("name")
+                val mid = t.optString("mid")
+                if (mid.isBlank() || !ProviderMatch.sameTitle(name, req.title)) continue
+                if (hasVersionMismatch(name, req.title)) continue
+                val dur = t.optInt("interval", 0)
+                if (!ProviderMatch.durationMatches(dur, req.durationSec, toleranceSec = 8)) continue
+                val singersArr = t.optJSONArray("singer")
+                val singerStr = buildString {
+                    if (singersArr != null) {
+                        for (j in 0 until singersArr.length()) {
+                            append(singersArr.optJSONObject(j)?.optString("name").orEmpty()).append(' ')
+                        }
+                    }
+                }
+                val artistHit = ProviderMatch.sameArtist(singerStr, req.artist)
+                val exact = if (ProviderMatch.normalize(name) == nt) 0 else 1
+                val diff = if (req.durationSec > 0 && dur > 0) abs(dur - req.durationSec) else 0
+                // Allow artist alias mismatch (e.g. "Kanye West" <-> "Ye (侃爷)") only for exact multi-word titles within ±2s.
+                if (!artistHit && !(exact == 0 && diff <= 2 && nt.contains(' '))) continue
+                matched.add(Triple(if (artistHit) 0 else 1, exact * 100 + diff, mid))
+            }
+            if (matched.isNotEmpty()) break
         }
+        if (matched.isEmpty()) return null
         matched.sortWith(compareBy({ it.first }, { it.second }))
 
         var lrcFallback: String? = null

@@ -616,10 +616,6 @@ class MediaNotificationListener : NotificationListenerService() {
         }
 
         val actions = playbackState?.actions ?: 0L
-        Log.d(
-            TAG,
-            "SYNC: pkg=${controller?.packageName} state=$stateCode rawPos=${playbackState?.position} age=${reportAgeMs}ms extrap=$extrapolated outPos=$pos adv=$isAdvancing stale=$isStaleForNewTrack await=$awaitingTrackReport title=$title",
-        )
         val canSeek = (actions and PlaybackState.ACTION_SEEK_TO) != 0L
         val activeQueueId = playbackState?.activeQueueItemId ?: -1L
         val queueItems = runCatching {

@@ -214,7 +214,7 @@ fun LandscapeUpNextCard(
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(Color(0x1EFFFFFF)),
                     contentAlignment = Alignment.Center,
                 ) {

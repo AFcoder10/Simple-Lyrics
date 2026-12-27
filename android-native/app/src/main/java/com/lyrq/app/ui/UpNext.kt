@@ -281,3 +281,98 @@ fun UpNextSheet(
         }
     }
 }
+
+/**
+ * Compact Up Next card rendered beneath the shrunk hero artwork in landscape
+ * during the track's final 15s→2s outro window (unless playback controls are active).
+ * Tapping skips straight to the upcoming track.
+ */
+@Composable
+fun LandscapeUpNextCard(
+    nextTrack: QueueTrack?,
+    visible: Boolean,
+    onClick: (QueueTrack) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible && nextTrack != null,
+        enter = fadeIn(tween(320)),
+        exit = fadeOut(tween(240)),
+        modifier = modifier,
+    ) {
+        if (nextTrack != null) {
+            val thumb = remember(nextTrack.icon) { nextTrack.icon?.asImageBitmap() }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 14.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x28000000))
+                    .border(0.8.dp, Color(0x1CFFFFFF), RoundedCornerShape(14.dp))
+                    .clickable { onClick(nextTrack) }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color(0x1EFFFFFF)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (thumb != null) {
+                        Image(
+                            bitmap = thumb,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = "♪",
+                            color = Color.White.copy(alpha = 0.50f),
+                            fontSize = 19.sp,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(10.dp))
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text(
+                        text = "UP NEXT",
+                        fontFamily = InterFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 0.9.sp,
+                        color = Color.White.copy(alpha = 0.48f),
+                        maxLines = 1,
+                    )
+                    FadingMarqueeText(
+                        text = nextTrack.title,
+                        style = TextStyle(
+                            fontFamily = DisplayFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = Color.White,
+                        ),
+                    )
+                    if (nextTrack.artist.isNotBlank()) {
+                        FadingMarqueeText(
+                            text = nextTrack.artist,
+                            style = TextStyle(
+                                fontFamily = InterFont,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.5.sp,
+                                color = Color.White.copy(alpha = 0.62f),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

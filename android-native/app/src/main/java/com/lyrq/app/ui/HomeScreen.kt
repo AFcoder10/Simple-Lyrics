@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -566,9 +567,19 @@ fun HomeScreen() {
         animationSpec = tween(durationMillis = 520, easing = fluidRotateEase),
         label = "stage_rotate",
     )
+    // Shrink landscape artwork during the final 15s→2s of a song when another track is queued.
+    val inOutroUpNextWindow by remember(mediaState.durationMs, upcomingTracks.firstOrNull()?.id, isLandscape) {
+        derivedStateOf {
+            if (!isLandscape) return@derivedStateOf false
+            val dur = mediaState.durationMs
+            val rem = dur - visualPosMs
+            dur >= 20_000L && upcomingTracks.isNotEmpty() && rem in 2_001L..15_000L
+        }
+    }
+    val landscapeShrinkActive = controlsVisible || inOutroUpNextWindow
     val controlsProgress by animateFloatAsState(
-        targetValue = if (controlsVisible) 1f else 0f,
-        animationSpec = tween(durationMillis = if (controlsVisible) 380 else 360, easing = fluidRotateEase),
+        targetValue = if (landscapeShrinkActive) 1f else 0f,
+        animationSpec = tween(durationMillis = if (landscapeShrinkActive) 380 else 360, easing = fluidRotateEase),
         label = "landscape_controls_progress",
     )
     val liveStatusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -912,6 +923,12 @@ fun HomeScreen() {
                             animatedArtworkEnabled = animatedArtworkEnabled && !performanceMode,
                             controlsVisible = controlsVisible,
                             controlsProgress = controlsProgress,
+                            outroUpNextVisible = inOutroUpNextWindow && !controlsVisible,
+                            nextQueueTrack = upcomingTracks.firstOrNull(),
+                            onUpNextClick = { track ->
+                                controlsVisible = false
+                                MediaNotificationListener.skipToQueueItem(track.id)
+                            },
                             hideArtworkSlot = true,
                             positionProvider = { visualPosMs },
                             activeProviderLabel = lyricsData?.sourceProvider,
@@ -1274,6 +1291,9 @@ private fun LandscapeLeftPane(
     animatedArtworkEnabled: Boolean,
     controlsVisible: Boolean,
     controlsProgress: Float,
+    outroUpNextVisible: Boolean = false,
+    nextQueueTrack: QueueTrack? = null,
+    onUpNextClick: (QueueTrack) -> Unit = {},
     hideArtworkSlot: Boolean = false,
     positionProvider: () -> Long,
     activeProviderLabel: String?,
@@ -1478,6 +1498,16 @@ private fun LandscapeLeftPane(
             onLyricsSwitchClick = onLyricsSwitchClick,
             onResyncClick = onResyncClick,
             compact = true,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = 2.dp),
+        )
+
+        LandscapeUpNextCard(
+            nextTrack = nextQueueTrack,
+            visible = outroUpNextVisible,
+            onClick = onUpNextClick,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()

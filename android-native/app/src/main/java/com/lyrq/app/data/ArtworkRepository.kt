@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.Normalizer
+import java.util.Locale
 
 /**
  * Fetches static 600x600 artwork and resolves tall/square HLS animated artwork URLs.
@@ -21,6 +22,9 @@ object ArtworkRepository {
     private const val ARTWORK_SIZE = 600
     private const val TIMEOUT_MS = 12_000
     private const val MAX_MEMORY_ENTRIES = 60
+
+    private fun deviceStorefront(): String =
+        Locale.getDefault().country.lowercase(Locale.ROOT).takeIf { it.length == 2 } ?: "us"
 
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val parenRegex = Regex("""\([^)]*\)|\[[^]]*]""")
@@ -74,6 +78,7 @@ object ArtworkRepository {
         albumName: String? = null,
         durationMs: Long? = null,
         isrc: String? = null,
+        explicit: Boolean? = null,
         onAnimatedArtworkResolved: ((tallUrl: String, squareUrl: String) -> Unit)? = null,
     ): ArtworkResult? {
         var effectiveSong = songName.trim()
@@ -119,6 +124,7 @@ object ArtworkRepository {
                         albumName = hintAlbum,
                         durationMs = hintDuration,
                         isrc = hintIsrc,
+                        explicit = explicit,
                         diskKey = diskKey,
                         memKey = memKey,
                         onResolved = onAnimatedArtworkResolved,
@@ -141,6 +147,7 @@ object ArtworkRepository {
                 hintAlbum,
                 hintDuration,
                 hintIsrc,
+                explicit,
             )
             if (staticJson != null) {
                 staticUrl = staticJson.optNonEmpty("static_artwork_url")
@@ -193,6 +200,7 @@ object ArtworkRepository {
                     albumName = matchedAlbum,
                     durationMs = resolvedDuration,
                     isrc = matchedIsrc,
+                    explicit = explicit,
                     diskKey = diskKey,
                     memKey = memKey,
                     onResolved = onAnimatedArtworkResolved,
@@ -214,6 +222,7 @@ object ArtworkRepository {
         albumName: String?,
         durationMs: Int?,
         isrc: String?,
+        explicit: Boolean?,
         diskKey: String,
         memKey: String,
         onResolved: ((String, String) -> Unit)?,
@@ -223,8 +232,17 @@ object ArtworkRepository {
             var resolvedIsrc = isrc?.trim()?.ifEmpty { null }
             var resolvedDur = durationMs?.takeIf { it in 1_000..36_000_000 }
 
+            // Reuse any canonical album/ISRC/duration just persisted by LyricsRepository.
+            if (resolvedAlbum == null || resolvedIsrc == null || resolvedDur == null) {
+                CacheManager.readArtwork(context, diskKey)?.let { cached ->
+                    resolvedAlbum = resolvedAlbum ?: cached.matchedAlbum
+                    resolvedIsrc = resolvedIsrc ?: cached.isrc
+                    resolvedDur = resolvedDur ?: cached.durationMs
+                }
+            }
+
             if (resolvedAlbum == null) {
-                val staticJson = postStaticArtwork(songName, artistName, null, resolvedDur, resolvedIsrc)
+                val staticJson = postStaticArtwork(songName, artistName, null, resolvedDur, resolvedIsrc, explicit)
                 if (staticJson != null) {
                     resolvedAlbum = staticJson.optNonEmpty("matched_album")
                     resolvedIsrc = resolvedIsrc ?: staticJson.optNonEmpty("isrc")
@@ -235,7 +253,7 @@ object ArtworkRepository {
             }
             val validAlbum = resolvedAlbum ?: return
 
-            val animJson = postAnimatedArtwork(songName, artistName, validAlbum, resolvedDur, resolvedIsrc)
+            val animJson = postAnimatedArtwork(songName, artistName, validAlbum, resolvedDur, resolvedIsrc, explicit)
                 ?: return
             val animObj = animJson.optJSONObject("animated_artworks")
 
@@ -277,6 +295,7 @@ object ArtworkRepository {
         albumName: String?,
         durationMs: Int?,
         isrc: String?,
+        explicit: Boolean?,
     ): JSONObject? = postJson(
         "$BASE_URL/api/v1/artwork",
         JSONObject().apply {
@@ -285,7 +304,8 @@ object ArtworkRepository {
             if (!albumName.isNullOrEmpty()) put("album_name", albumName)
             if (durationMs != null) put("duration_ms", durationMs)
             if (!isrc.isNullOrEmpty()) put("isrc", isrc)
-            put("storefront", "us")
+            if (explicit != null) put("explicit", explicit)
+            put("storefront", deviceStorefront())
             put("width", ARTWORK_SIZE)
             put("height", ARTWORK_SIZE)
         },
@@ -297,6 +317,7 @@ object ArtworkRepository {
         albumName: String,
         durationMs: Int?,
         isrc: String?,
+        explicit: Boolean?,
     ): JSONObject? = postJson(
         "$BASE_URL/api/v1/animated-artwork",
         JSONObject().apply {
@@ -305,7 +326,8 @@ object ArtworkRepository {
             put("album_name", albumName.trim())
             if (durationMs != null) put("duration_ms", durationMs)
             if (!isrc.isNullOrEmpty()) put("isrc", isrc)
-            put("storefront", "us")
+            if (explicit != null) put("explicit", explicit)
+            put("storefront", deviceStorefront())
             put("artwork_type", "tall")
             put("quality", 720)
             put("width", 720)

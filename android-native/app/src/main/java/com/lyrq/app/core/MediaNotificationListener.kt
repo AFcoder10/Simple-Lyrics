@@ -538,6 +538,8 @@ class MediaNotificationListener : NotificationListenerService() {
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: ""
         val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
+        val albumArtist = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.trim().orEmpty()
+        val explicit = detectExplicitFlag(metadata, title, album)
         val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
 
         val extrapolated = currentExtrapolatedPositionMs(playbackState)
@@ -637,6 +639,8 @@ class MediaNotificationListener : NotificationListenerService() {
             title = title,
             artist = artist,
             album = album,
+            albumArtist = albumArtist,
+            explicit = explicit,
             positionMs = pos,
             positionUpdatedAtMs = sampleTimeMs,
             durationMs = duration,
@@ -648,6 +652,28 @@ class MediaNotificationListener : NotificationListenerService() {
             canSeek = canSeek,
             queue = queueItems,
         )
+    }
+
+    private fun detectExplicitFlag(metadata: MediaMetadata?, title: String, album: String): Boolean? {
+        if (metadata != null) {
+            val keys = metadata.keySet()
+            for (key in listOf("android.media.metadata.EXPLICIT", "com.spotify.music.extra.IS_EXPLICIT", "is_explicit")) {
+                if (key !in keys) continue
+                val num = runCatching { metadata.getLong(key) }.getOrNull()
+                if (num != null && (num == 0L || num == 1L)) return num == 1L
+                val str = runCatching { metadata.getString(key) }.getOrNull()?.trim()?.lowercase()
+                when (str) {
+                    "true", "1", "explicit" -> return true
+                    "false", "0", "clean" -> return false
+                }
+            }
+        }
+        val combined = "$title $album"
+        return when {
+            Regex("""[\(\[]\s*(?:explicit|e)\s*[\)\]]""", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> true
+            Regex("""[\(\[]\s*clean(?:\s+version)?\s*[\)\]]""", RegexOption.IGNORE_CASE).containsMatchIn(combined) -> false
+            else -> null
+        }
     }
 
     private fun decodeArtworkUri(uriString: String?): Bitmap? {

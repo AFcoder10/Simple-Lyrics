@@ -14,6 +14,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.Normalizer
+import java.util.Locale
 
 /**
  * Fetches TTML lyrics using the user's ordered fallback provider list
@@ -23,8 +24,12 @@ import java.text.Normalizer
 object LyricsRepository {
     private const val TAG = "LyricsRepository"
     private const val API_URL = "https://bareminimum-lyrics.vercel.app/api/v1/lyrics"
+    private const val MIN_BAREMINIMUM_SCORE = 0.85
     private const val TIMEOUT_MS = 12_000
     private const val MAX_MEMORY_ENTRIES = 100
+
+    private fun deviceStorefront(): String =
+        Locale.getDefault().country.lowercase(Locale.ROOT).takeIf { it.length == 2 } ?: "us"
 
     private val memoryCache = object : LinkedHashMap<String, String>(MAX_MEMORY_ENTRIES, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
@@ -57,6 +62,7 @@ object LyricsRepository {
         albumName: String? = null,
         durationMs: Long? = null,
         isrc: String? = null,
+        explicit: Boolean? = null,
         onLyricsUpdate: (suspend (LyricsData) -> Unit)? = null,
     ): LyricsData {
         val rawSong = songName.trim()
@@ -98,10 +104,11 @@ object LyricsRepository {
         val queries = buildQueries(rawSong, rawArtist)
         if (queries.isEmpty()) return bestData ?: LyricsData.Empty
 
-        val validAlbum = albumName?.trim()?.takeIf { it.isNotEmpty() }
-        val validDur = durationMs?.takeIf { it in 1_000L..36_000_000L }?.toInt()
+        val artHints = CacheManager.readArtwork(context, cacheKey)
+        val validAlbum = albumName?.trim()?.takeIf { it.isNotEmpty() } ?: artHints?.matchedAlbum
+        val validDur = durationMs?.takeIf { it in 1_000L..36_000_000L }?.toInt() ?: artHints?.durationMs
         val validDurSec = (validDur ?: 0) / 1_000
-        val validIsrc = isrc?.trim()?.takeIf { it.isNotEmpty() }
+        val validIsrc = isrc?.trim()?.takeIf { it.isNotEmpty() } ?: artHints?.isrc
 
         val disabled = SettingsStore.disabledProviders.value
         val activeOrder = SettingsStore.providerOrder.value.filter { it !in disabled }
@@ -110,7 +117,7 @@ object LyricsRepository {
             val ttml: String? = if (providerId == "bareminimum") {
                 var found: String? = null
                 for ((qSong, qArtist) in queries) {
-                    val (res, abort) = postLyrics(qSong, qArtist, validAlbum, validDur, validIsrc)
+                    val (res, abort) = postLyrics(context, cacheKey, qSong, qArtist, validAlbum, validDur, validIsrc, explicit)
                     if (res != null) {
                         found = res
                         break
@@ -181,6 +188,7 @@ object LyricsRepository {
         albumName: String? = null,
         durationMs: Long? = null,
         isrc: String? = null,
+        explicit: Boolean? = null,
     ): LyricsData? {
         val rawSong = songName.trim()
         val rawArtist = artistName.trim()
@@ -189,15 +197,17 @@ object LyricsRepository {
         val queries = buildQueries(rawSong, rawArtist)
         if (queries.isEmpty()) return null
 
-        val validAlbum = albumName?.trim()?.takeIf { it.isNotEmpty() }
-        val validDur = durationMs?.takeIf { it in 1_000L..36_000_000L }?.toInt()
+        val cacheKey = CacheManager.makeKey(rawSong, rawArtist)
+        val artHints = CacheManager.readArtwork(context, cacheKey)
+        val validAlbum = albumName?.trim()?.takeIf { it.isNotEmpty() } ?: artHints?.matchedAlbum
+        val validDur = durationMs?.takeIf { it in 1_000L..36_000_000L }?.toInt() ?: artHints?.durationMs
         val validDurSec = (validDur ?: 0) / 1_000
-        val validIsrc = isrc?.trim()?.takeIf { it.isNotEmpty() }
+        val validIsrc = isrc?.trim()?.takeIf { it.isNotEmpty() } ?: artHints?.isrc
 
         val ttml: String? = if (providerId == "bareminimum") {
             var found: String? = null
             for ((qSong, qArtist) in queries) {
-                val (res, abort) = postLyrics(qSong, qArtist, validAlbum, validDur, validIsrc)
+                val (res, abort) = postLyrics(context, cacheKey, qSong, qArtist, validAlbum, validDur, validIsrc, explicit)
                 if (res != null) {
                     found = res
                     break
@@ -290,22 +300,26 @@ object LyricsRepository {
     }
 
     private suspend fun postLyrics(
+        context: Context,
+        cacheKey: String,
         songName: String,
         artistName: String,
         albumName: String?,
         durationMs: Int?,
         isrc: String?,
+        explicit: Boolean?,
     ): Pair<String?, Boolean> = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
             val payload = JSONObject().apply {
                 put("song_name", songName)
                 put("artist_name", artistName)
-                put("storefront", "us")
+                put("storefront", deviceStorefront())
                 put("include_fallback_sources", true)
                 if (albumName != null) put("album_name", albumName)
                 if (durationMs != null) put("duration_ms", durationMs)
                 if (isrc != null) put("isrc", isrc)
+                if (explicit != null) put("explicit", explicit)
             }.toString().toByteArray(Charsets.UTF_8)
 
             conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
@@ -325,13 +339,36 @@ object LyricsRepository {
 
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(body)
-            val data = json.optJSONObject("lyrics")?.optJSONArray("data") ?: return@withContext null to false
+            val lyricsObj = json.optJSONObject("lyrics") ?: return@withContext null to false
+            if (lyricsObj.has("candidate_score") && !lyricsObj.isNull("candidate_score")) {
+                val score = lyricsObj.optDouble("candidate_score", 0.0)
+                if (score > 0.0 && score < MIN_BAREMINIMUM_SCORE) {
+                    Log.d(TAG, "Rejected low-confidence bareminimum hit score=$score for '$songName'")
+                    return@withContext null to false
+                }
+            }
+            val data = lyricsObj.optJSONArray("data") ?: return@withContext null to false
             if (data.length() == 0) return@withContext null to false
 
             val ttml = data.optJSONObject(0)
                 ?.optJSONObject("attributes")
                 ?.optString("ttmlLocalizations")
                 ?.takeIf { it.isNotEmpty() }
+            if (ttml != null) {
+                val matchedAlbum = lyricsObj.optString("matched_album").trim().ifEmpty { null }
+                val matchedIsrc = lyricsObj.optString("isrc").trim().ifEmpty { null }
+                val matchedArtUrl = lyricsObj.optString("artwork_url").trim().ifEmpty { null }
+                if (matchedAlbum != null || matchedIsrc != null || matchedArtUrl != null) {
+                    CacheManager.writeArtworkLinks(
+                        context = context,
+                        key = cacheKey,
+                        staticArtworkUrl = matchedArtUrl,
+                        matchedAlbum = matchedAlbum,
+                        isrc = matchedIsrc,
+                        durationMs = durationMs,
+                    )
+                }
+            }
             ttml to false
         } catch (_: Exception) {
             null to false

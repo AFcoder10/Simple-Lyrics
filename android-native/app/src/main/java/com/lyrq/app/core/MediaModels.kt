@@ -14,6 +14,8 @@ data class MediaState(
     val title: String = NO_MEDIA_TITLE,
     val artist: String = "",
     val album: String = "",
+    val albumArtist: String = "",
+    val explicit: Boolean? = null,
     val positionMs: Long = 0L,
     val positionUpdatedAtMs: Long = 0L,
     val durationMs: Long = 0L,

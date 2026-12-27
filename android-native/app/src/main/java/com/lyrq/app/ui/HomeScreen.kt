@@ -399,6 +399,7 @@ fun HomeScreen() {
                 artistName = mediaState.artist,
                 albumName = mediaState.album.ifBlank { null },
                 durationMs = mediaState.durationMs,
+                explicit = mediaState.explicit,
                 onAnimatedArtworkResolved = { tall, square ->
                     if (currentTrackKey == targetKey) {
                         tallArtworkUrl = tall.ifBlank { null }
@@ -430,6 +431,7 @@ fun HomeScreen() {
             artistName = mediaState.artist,
             albumName = mediaState.album.ifBlank { null },
             durationMs = mediaState.durationMs,
+            explicit = mediaState.explicit,
             onLyricsUpdate = { updated ->
                 if (currentTrackKey == targetKey) {
                     lyricsData = updated
@@ -1091,6 +1093,7 @@ fun HomeScreen() {
                             providerId = providerId,
                             albumName = mediaState.album.ifBlank { null },
                             durationMs = mediaState.durationMs,
+                            explicit = mediaState.explicit,
                         )
                         switchingProviderId = null
                         if (fetched != null && mediaState.trackKey == targetKey) {
@@ -1115,6 +1118,7 @@ fun HomeScreen() {
                             artistName = mediaState.artist,
                             albumName = mediaState.album.ifBlank { null },
                             durationMs = mediaState.durationMs,
+                            explicit = mediaState.explicit,
                             onLyricsUpdate = { updated ->
                                 if (mediaState.trackKey == targetKey) {
                                     lyricsData = updated

@@ -241,6 +241,9 @@ object CacheManager {
         staticArtworkUrl: String? = null,
         tallMasterUrl: String? = null,
         squareMasterUrl: String? = null,
+        matchedAlbum: String? = null,
+        isrc: String? = null,
+        durationMs: Int? = null,
     ) = withContext(Dispatchers.IO) {
         try {
             val d = dir(context, ARTWORK_DIR)
@@ -250,9 +253,12 @@ object CacheManager {
             } else {
                 JSONObject()
             }
-            if (staticArtworkUrl != null) json.put("static_artwork_url", staticArtworkUrl)
-            if (tallMasterUrl != null) json.put("tall_master_url", tallMasterUrl)
-            if (squareMasterUrl != null) json.put("square_master_url", squareMasterUrl)
+            if (!staticArtworkUrl.isNullOrEmpty()) json.put("static_artwork_url", staticArtworkUrl)
+            if (!tallMasterUrl.isNullOrEmpty()) json.put("tall_master_url", tallMasterUrl)
+            if (!squareMasterUrl.isNullOrEmpty()) json.put("square_master_url", squareMasterUrl)
+            if (!matchedAlbum.isNullOrEmpty()) json.put("matched_album", matchedAlbum)
+            if (!isrc.isNullOrEmpty()) json.put("isrc", isrc)
+            if (durationMs != null && durationMs >= 1000) json.put("duration_ms", durationMs)
             metaFile.writeText(json.toString(), Charsets.UTF_8)
         } catch (_: Exception) {
         }

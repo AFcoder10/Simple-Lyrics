@@ -2,7 +2,9 @@ package com.lyrq.app.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.view.TextureView
+import android.view.View
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -22,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
@@ -145,18 +148,38 @@ fun SquareAnimatedArtworkPlayer(
     }
 }
 
+private fun applyCenterCropMatrix(tv: TextureView, videoW: Int, videoH: Int) {
+    val viewW = tv.width
+    val viewH = tv.height
+    if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
+    val viewRatio = viewW.toFloat() / viewH.toFloat()
+    val videoRatio = videoW.toFloat() / videoH.toFloat()
+    val scaleX = if (videoRatio > viewRatio) videoRatio / viewRatio else 1f
+    val scaleY = if (viewRatio > videoRatio) viewRatio / videoRatio else 1f
+    val matrix = Matrix().apply {
+        setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+    }
+    tv.setTransform(matrix)
+}
+
 @Composable
 fun AnimatedArtworkPlayer(
     url: String,
     isPlaying: Boolean,
     placeholder: @Composable () -> Unit,
     onReflectionFrame: ((Bitmap?) -> Unit)? = null,
+    centerCrop: Boolean = false,
+    onPlaybackError: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val player = remember(context) { AnimatedArtworkPreloader.ensurePlayer(context) }
     var firstFrameReady by remember(url) { mutableStateOf(false) }
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+    var videoWidth by remember(url) { mutableStateOf(player.videoSize.width) }
+    var videoHeight by remember(url) { mutableStateOf(player.videoSize.height) }
+    val currentOnPlaybackError by rememberUpdatedState(onPlaybackError)
+    val currentCenterCrop by rememberUpdatedState(centerCrop)
 
     LaunchedEffect(url) {
         AnimatedArtworkPreloader.preload(context, url)
@@ -204,6 +227,15 @@ fun AnimatedArtworkPlayer(
         }
     }
 
+    LaunchedEffect(textureViewRef, videoWidth, videoHeight, centerCrop) {
+        val tv = textureViewRef ?: return@LaunchedEffect
+        if (centerCrop) {
+            applyCenterCropMatrix(tv, videoWidth, videoHeight)
+        } else {
+            tv.setTransform(null)
+        }
+    }
+
     DisposableEffect(player, url) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
@@ -211,9 +243,17 @@ fun AnimatedArtworkPlayer(
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0 && player.playbackState == Player.STATE_READY) {
-                    firstFrameReady = true
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoWidth = videoSize.width
+                    videoHeight = videoSize.height
+                    if (player.playbackState == Player.STATE_READY) {
+                        firstFrameReady = true
+                    }
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                currentOnPlaybackError?.invoke()
             }
         }
         player.addListener(listener)
@@ -225,6 +265,19 @@ fun AnimatedArtworkPlayer(
             player.pause()
             onReflectionFrame?.invoke(null)
         }
+    }
+
+    DisposableEffect(textureViewRef, videoWidth, videoHeight, centerCrop) {
+        val tv = textureViewRef ?: return@DisposableEffect onDispose {}
+        val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (currentCenterCrop) {
+                applyCenterCropMatrix(tv, videoWidth, videoHeight)
+            } else {
+                tv.setTransform(null)
+            }
+        }
+        tv.addOnLayoutChangeListener(layoutListener)
+        onDispose { tv.removeOnLayoutChangeListener(layoutListener) }
     }
 
     Box(modifier = modifier.fillMaxSize()) {

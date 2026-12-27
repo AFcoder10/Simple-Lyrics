@@ -77,6 +77,7 @@ import com.lyrq.app.data.ArtworkRepository
 import com.lyrq.app.core.HapticsHelper
 import com.lyrq.app.data.BackgroundStyle
 import com.lyrq.app.data.CacheBreakdown
+import com.lyrq.app.data.MotionArtworkSource
 import com.lyrq.app.data.CacheIndexEntry
 import com.lyrq.app.data.CacheManager
 import com.lyrq.app.data.LyricsRepository
@@ -103,6 +104,7 @@ private enum class SettingsPage(val title: String) {
     Main("Settings"),
     Appearance("Appearance"),
     Background("Background Style"),
+    MotionArtwork("Motion Artwork"),
     Lyrics("Lyrics"),
     Haptics("Haptics"),
     Immersive("Immersive Effects"),
@@ -146,6 +148,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SettingsPage.Main
             }
             SettingsPage.Background -> SettingsPage.Appearance
+            SettingsPage.MotionArtwork -> SettingsPage.Appearance
             SettingsPage.CacheBrowser -> SettingsPage.Storage
             else -> SettingsPage.Main
         }
@@ -181,8 +184,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SettingsPage.Main -> SettingsMainPage(onNavigate = { page = it })
                 SettingsPage.Appearance -> AppearanceSettingsPage(
                     onOpenBackground = { page = SettingsPage.Background },
+                    onOpenMotionArtwork = { page = SettingsPage.MotionArtwork },
                 )
                 SettingsPage.Background -> BackgroundSettingsPage()
+                SettingsPage.MotionArtwork -> MotionArtworkSettingsPage()
                 SettingsPage.Lyrics -> LyricsSettingsPage()
                 SettingsPage.Haptics -> HapticsSettingsPage()
                 SettingsPage.Immersive -> ImmersiveSettingsPage()
@@ -319,9 +324,12 @@ private fun SettingsMainPage(onNavigate: (SettingsPage) -> Unit) {
 }
 
 @Composable
-private fun AppearanceSettingsPage(onOpenBackground: () -> Unit) {
+private fun AppearanceSettingsPage(
+    onOpenBackground: () -> Unit,
+    onOpenMotionArtwork: () -> Unit,
+) {
     val bgStyle by SettingsStore.backgroundStyle.collectAsState()
-    val animatedArtwork by SettingsStore.animatedArtworkEnabled.collectAsState()
+    val motionSource by SettingsStore.motionArtworkSource.collectAsState()
     val showBgFullScreen by SettingsStore.showBackgroundInFullScreenArtwork.collectAsState()
     val perfMode by SettingsStore.performanceModeEnabled.collectAsState()
 
@@ -342,13 +350,13 @@ private fun AppearanceSettingsPage(onOpenBackground: () -> Unit) {
                 onClick = onOpenBackground,
             )
             GroupDivider()
-            SettingsToggleRow(
-                title = "Animated Artwork",
-                subtitle = "Play looping motion artwork when available",
+            SettingsNavRow(
+                title = "Motion Artwork",
+                subtitle = "Apple animated art and Spotify Canvas priority",
                 icon = BadgeIcon.AnimatedArt,
                 iconColor = AccentPink,
-                checked = animatedArtwork,
-                onCheckedChange = SettingsStore::setAnimatedArtworkEnabled,
+                trailingText = motionSource.label(),
+                onClick = onOpenMotionArtwork,
             )
             GroupDivider()
             SettingsToggleRow(
@@ -1764,6 +1772,91 @@ private fun DrawScope.drawDiamond(color: Color, stroke: Stroke, center: Offset, 
     drawPath(path, color, style = stroke)
 }
 
+@Composable
+private fun MotionArtworkSettingsPage() {
+    val currentSource by SettingsStore.motionArtworkSource.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+    ) {
+        SettingsSectionHeader("Full-Screen Motion Source")
+        SettingsCardGroup {
+            MotionArtworkSource.entries.forEachIndexed { index, source ->
+                MotionSourceOptionRow(
+                    source = source,
+                    selected = source == currentSource,
+                    onClick = { SettingsStore.setMotionArtworkSource(source) },
+                )
+                if (index < MotionArtworkSource.entries.lastIndex) {
+                    GroupDivider()
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "Apple animated artwork keeps its exact 3:4 fade and square thumbnail. Spotify Canvas plays full-screen 9:16 with no bottom effect.",
+            fontFamily = InterFont,
+            fontSize = 12.5.sp,
+            color = Color.White.copy(alpha = 0.45f),
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun MotionSourceOptionRow(
+    source: MotionArtworkSource,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val icon = when (source) {
+        MotionArtworkSource.APPLE_FIRST -> BadgeIcon.AnimatedArt
+        MotionArtworkSource.CANVAS_FIRST -> BadgeIcon.Sparkle
+        MotionArtworkSource.APPLE_ONLY -> BadgeIcon.Layers
+        MotionArtworkSource.CANVAS_ONLY -> BadgeIcon.Motion
+        MotionArtworkSource.OFF -> BadgeIcon.Contrast
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (selected) SettingsAccent.copy(alpha = 0.10f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsIconBadge(
+            icon = icon,
+            color = if (selected) SettingsAccent else Color.White,
+            size = 38.dp,
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = source.label(),
+                fontFamily = DisplayFont,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 15.5.sp,
+                color = Color.White,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = source.description(),
+                fontFamily = InterFont,
+                fontSize = 12.5.sp,
+                color = Color.White.copy(alpha = 0.48f),
+            )
+        }
+        if (selected) {
+            Spacer(Modifier.width(10.dp))
+            CheckCircleIcon(color = SettingsAccent)
+        }
+    }
+}
+
 private fun BackgroundStyle.label(): String = when (this) {
     BackgroundStyle.SPINNING_BLUR -> "Dynamic Blur"
     BackgroundStyle.ACRYLIC -> "Acrylic Texture"
@@ -1774,6 +1867,22 @@ private fun BackgroundStyle.description(): String = when (this) {
     BackgroundStyle.SPINNING_BLUR -> "Flowing vibrant artwork colors"
     BackgroundStyle.ACRYLIC -> "Frosted glass sheen & fine grain"
     BackgroundStyle.STATIC_COLOR -> "Minimal color-matched gradient"
+}
+
+private fun MotionArtworkSource.label(): String = when (this) {
+    MotionArtworkSource.APPLE_FIRST -> "Apple First"
+    MotionArtworkSource.CANVAS_FIRST -> "Canvas First"
+    MotionArtworkSource.APPLE_ONLY -> "Apple Only"
+    MotionArtworkSource.CANVAS_ONLY -> "Canvas Only"
+    MotionArtworkSource.OFF -> "Off"
+}
+
+private fun MotionArtworkSource.description(): String = when (this) {
+    MotionArtworkSource.APPLE_FIRST -> "Apple animated art, falls back to Spotify Canvas"
+    MotionArtworkSource.CANVAS_FIRST -> "Spotify Canvas full-screen, falls back to Apple"
+    MotionArtworkSource.APPLE_ONLY -> "Only play Apple animated artwork"
+    MotionArtworkSource.CANVAS_ONLY -> "Only play full-screen Spotify Canvas"
+    MotionArtworkSource.OFF -> "Show static album artwork only"
 }
 
 private fun formatBytes(bytes: Long): String {

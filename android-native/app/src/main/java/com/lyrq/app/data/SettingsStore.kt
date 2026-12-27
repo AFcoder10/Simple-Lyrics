@@ -12,6 +12,20 @@ enum class BackgroundStyle {
     STATIC_COLOR,
 }
 
+enum class MotionArtworkSource {
+    APPLE_FIRST,
+    CANVAS_FIRST,
+    APPLE_ONLY,
+    CANVAS_ONLY,
+    OFF;
+
+    val usesApple: Boolean
+        get() = this == APPLE_FIRST || this == CANVAS_FIRST || this == APPLE_ONLY
+
+    val usesCanvas: Boolean
+        get() = this == APPLE_FIRST || this == CANVAS_FIRST || this == CANVAS_ONLY
+}
+
 /**
  * Persists user settings via SharedPreferences and exposes reactive StateFlows.
  */
@@ -51,6 +65,9 @@ object SettingsStore {
 
     private val _animatedArtworkEnabled = MutableStateFlow(true)
     val animatedArtworkEnabled: StateFlow<Boolean> = _animatedArtworkEnabled.asStateFlow()
+
+    private val _motionArtworkSource = MutableStateFlow(MotionArtworkSource.APPLE_FIRST)
+    val motionArtworkSource: StateFlow<MotionArtworkSource> = _motionArtworkSource.asStateFlow()
 
     private val _showBackgroundInFullScreenArtwork = MutableStateFlow(false)
     val showBackgroundInFullScreenArtwork: StateFlow<Boolean> =
@@ -114,7 +131,13 @@ object SettingsStore {
             _parallaxStrength.value = prefs.getFloat("parallax_strength", 1f)
             _keepScreenOnEnabled.value = prefs.getBoolean("keep_screen_on_enabled", true)
             _performanceModeEnabled.value = prefs.getBoolean("performance_mode_enabled", false)
-            _animatedArtworkEnabled.value = prefs.getBoolean("animated_artwork_enabled", true)
+            val legacyAnimEnabled = prefs.getBoolean("animated_artwork_enabled", true)
+            val savedMotionName = prefs.getString("motion_artwork_source", null)
+            val motionSource = savedMotionName
+                ?.let { name -> MotionArtworkSource.entries.firstOrNull { it.name == name } }
+                ?: if (legacyAnimEnabled) MotionArtworkSource.APPLE_FIRST else MotionArtworkSource.OFF
+            _motionArtworkSource.value = motionSource
+            _animatedArtworkEnabled.value = motionSource.usesApple
             _showBackgroundInFullScreenArtwork.value =
                 prefs.getBoolean("show_background_in_full_screen_artwork", false)
 
@@ -194,8 +217,22 @@ object SettingsStore {
     }
 
     fun setAnimatedArtworkEnabled(value: Boolean) {
-        _animatedArtworkEnabled.value = value
-        prefs.edit().putBoolean("animated_artwork_enabled", value).apply()
+        val next = if (value) {
+            if (_motionArtworkSource.value == MotionArtworkSource.OFF) MotionArtworkSource.APPLE_FIRST
+            else _motionArtworkSource.value
+        } else {
+            MotionArtworkSource.OFF
+        }
+        setMotionArtworkSource(next)
+    }
+
+    fun setMotionArtworkSource(source: MotionArtworkSource) {
+        _motionArtworkSource.value = source
+        _animatedArtworkEnabled.value = source.usesApple
+        prefs.edit()
+            .putString("motion_artwork_source", source.name)
+            .putBoolean("animated_artwork_enabled", source.usesApple)
+            .apply()
     }
 
     fun setShowBackgroundInFullScreenArtwork(value: Boolean) {

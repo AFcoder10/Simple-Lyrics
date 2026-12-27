@@ -96,6 +96,8 @@ fun FullScreenArtwork(
     onSeekCommit: (Long) -> Unit,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    isCanvas: Boolean = false,
+    onMotionError: (() -> Unit)? = null,
 ) {
     val isLive = animatedEnabled && !tallVideoUrl.isNullOrBlank()
     val isPlaying = mediaState.isPlaying
@@ -123,7 +125,7 @@ fun FullScreenArtwork(
         label = "fs_card_scale",
     )
     val pauseVeilAlpha by animateFloatAsState(
-        targetValue = if (isPlaying) 0.04f else 0.22f,
+        targetValue = if (isPlaying) (if (isCanvas && isLive) 0f else 0.04f) else 0.22f,
         animationSpec = tween(400, easing = fluidEase),
         label = "fs_pause_veil",
     )
@@ -189,7 +191,76 @@ fun FullScreenArtwork(
         val liveFadeHeight = (screenW * 0.56f).coerceIn(180.dp, 260.dp)
         val reflectionTop = (liveVideoHeight - liveFadeHeight - 24.dp).coerceIn(0.dp, screenH)
 
-        if (isLive) {
+        if (isLive && isCanvas) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Static artwork anchor for sharedBounds (never warps TextureView!).
+                // Fades cleanly into the full-bleed 9:16 Spotify Canvas with zero bottom effect.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(artworkSharedMod)
+                        .graphicsLayer { alpha = (1f - liveReveal).coerceIn(0f, 1f) },
+                ) {
+                    if (liveReveal < 0.99f) {
+                        Crossfade(
+                            targetState = imageBitmap,
+                            animationSpec = tween(420),
+                            label = "fs_canvas_anchor_fade",
+                        ) { bmp ->
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = liveReveal },
+                ) {
+                    val activeUrl = tallVideoUrl
+                    if (!activeUrl.isNullOrBlank()) {
+                        AnimatedArtworkPlayer(
+                            url = activeUrl,
+                            isPlaying = isPlaying,
+                            centerCrop = true,
+                            onPlaybackError = onMotionError,
+                            placeholder = {
+                                Crossfade(
+                                    targetState = imageBitmap,
+                                    animationSpec = tween(420),
+                                    label = "fs_canvas_placeholder_fade",
+                                ) { bmp ->
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    if (pauseVeilAlpha > 0.001f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = pauseVeilAlpha)),
+                        )
+                    }
+                }
+            }
+        } else if (isLive) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Clean static artwork anchor for sharedBounds (never warps TextureView!).
                     // Only draw its bitmap while transitioning so steady live playback has zero overdraw.

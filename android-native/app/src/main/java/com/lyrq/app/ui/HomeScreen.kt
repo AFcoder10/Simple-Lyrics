@@ -105,6 +105,7 @@ import com.lyrq.app.core.QueueTrack
 import com.lyrq.app.data.ArtworkRepository
 import com.lyrq.app.data.CacheManager
 import com.lyrq.app.data.LyricsRepository
+import com.lyrq.app.data.MotionArtworkSource
 import com.lyrq.app.data.SettingsStore
 import com.lyrq.app.data.TtmlParser
 import com.lyrq.app.data.providers.LyricsProviderCatalog
@@ -134,6 +135,7 @@ fun HomeScreen() {
     val parallaxStrength by SettingsStore.parallaxStrength.collectAsStateWithLifecycle()
     val performanceMode by SettingsStore.performanceModeEnabled.collectAsStateWithLifecycle()
     val animatedArtworkEnabled by SettingsStore.animatedArtworkEnabled.collectAsStateWithLifecycle()
+    val motionArtworkSource by SettingsStore.motionArtworkSource.collectAsStateWithLifecycle()
     val showBgInFullScreen by SettingsStore.showBackgroundInFullScreenArtwork.collectAsStateWithLifecycle()
     val providerOrder by SettingsStore.providerOrder.collectAsStateWithLifecycle()
     val fontSizeSp by SettingsStore.lyricsFontSize.collectAsStateWithLifecycle()
@@ -155,6 +157,7 @@ fun HomeScreen() {
     var fetchedArtwork by remember { mutableStateOf<Bitmap?>(null) }
     var tallArtworkUrl by remember { mutableStateOf<String?>(null) }
     var squareArtworkUrl by remember { mutableStateOf<String?>(null) }
+    var canvasArtworkUrl by remember { mutableStateOf<String?>(null) }
     var lastStableKey by remember { mutableStateOf("") }
 
     var controlsVisible by remember { mutableStateOf(true) }
@@ -168,14 +171,70 @@ fun HomeScreen() {
     val parallaxState = remember { ParallaxState() }
     val currentTrackKey by rememberUpdatedState(mediaState.trackKey)
 
-    // Preload tall animated artwork paused in the background ONLY in portrait (landscape never opens full-screen artwork)
-    LaunchedEffect(tallArtworkUrl, animatedArtworkEnabled, performanceMode, mediaState.isEmpty, isLandscape) {
-        val url = if (!isLandscape && animatedArtworkEnabled && !performanceMode && !mediaState.isEmpty) {
-            tallArtworkUrl
+    val activeMotionSelection = remember(motionArtworkSource, tallArtworkUrl, canvasArtworkUrl) {
+        val apple = tallArtworkUrl?.takeIf { it.isNotBlank() }
+        val canvas = canvasArtworkUrl?.takeIf { it.isNotBlank() }
+        when (motionArtworkSource) {
+            MotionArtworkSource.APPLE_FIRST -> when {
+                apple != null -> apple to false
+                canvas != null -> canvas to true
+                else -> null to false
+            }
+            MotionArtworkSource.CANVAS_FIRST -> when {
+                canvas != null -> canvas to true
+                apple != null -> apple to false
+                else -> null to false
+            }
+            MotionArtworkSource.APPLE_ONLY -> apple to false
+            MotionArtworkSource.CANVAS_ONLY -> canvas to (canvas != null)
+            MotionArtworkSource.OFF -> null to false
+        }
+    }
+    val activeFullScreenVideoUrl = activeMotionSelection.first
+    val activeFullScreenIsCanvas = activeMotionSelection.second
+
+    // Preload active full-screen motion artwork (Apple tall HLS or Spotify Canvas MP4) paused in the background ONLY in portrait
+    LaunchedEffect(activeFullScreenVideoUrl, motionArtworkSource, performanceMode, mediaState.isEmpty, isLandscape) {
+        val url = if (!isLandscape && motionArtworkSource != MotionArtworkSource.OFF && !performanceMode && !mediaState.isEmpty) {
+            activeFullScreenVideoUrl
         } else {
             null
         }
         AnimatedArtworkPreloader.preload(context, url)
+    }
+
+    // Re-check missing motion artwork right away if the user changes Motion Artwork source in Settings
+    var skipInitialMotionCheck by remember { mutableStateOf(true) }
+    LaunchedEffect(motionArtworkSource) {
+        if (skipInitialMotionCheck) {
+            skipInitialMotionCheck = false
+            return@LaunchedEffect
+        }
+        if (mediaState.isEmpty || !hasStableIdentity(mediaState)) return@LaunchedEffect
+        val targetKey = mediaState.trackKey
+        val wantsCanvas = motionArtworkSource.usesCanvas && canvasArtworkUrl.isNullOrBlank()
+        val wantsApple = motionArtworkSource.usesApple &&
+            (tallArtworkUrl.isNullOrBlank() || squareArtworkUrl.isNullOrBlank())
+        if (!wantsCanvas && !wantsApple) return@LaunchedEffect
+        ArtworkRepository.fetchArtwork(
+            context = context,
+            songName = mediaState.title,
+            artistName = mediaState.artist,
+            albumName = mediaState.album.ifBlank { null },
+            durationMs = mediaState.durationMs,
+            explicit = mediaState.explicit,
+            onAnimatedArtworkResolved = { tall, square ->
+                if (currentTrackKey == targetKey) {
+                    if (tall.isNotBlank()) tallArtworkUrl = tall
+                    if (square.isNotBlank()) squareArtworkUrl = square
+                }
+            },
+            onCanvasResolved = { canvas, _ ->
+                if (currentTrackKey == targetKey && canvas.isNotBlank()) {
+                    canvasArtworkUrl = canvas
+                }
+            },
+        )
     }
 
     // Dismiss portrait full-screen artwork on rotate to landscape and reveal controls for 2.5s
@@ -299,6 +358,7 @@ fun HomeScreen() {
             fetchedArtwork = null
             tallArtworkUrl = null
             squareArtworkUrl = null
+            canvasArtworkUrl = null
             lastStableKey = ""
             showFullScreenArtwork = false
             return@LaunchedEffect
@@ -314,6 +374,7 @@ fun HomeScreen() {
             // for one seamless previous -> next crossfade (no black flash, no double fade).
             tallArtworkUrl = null
             squareArtworkUrl = null
+            canvasArtworkUrl = null
         }
 
         clock.sync(
@@ -365,6 +426,7 @@ fun HomeScreen() {
                     }
                     tallArtworkUrl = cachedArt.tallMasterUrl?.ifBlank { null }
                     squareArtworkUrl = cachedArt.squareMasterUrl?.ifBlank { null }
+                    canvasArtworkUrl = cachedArt.canvasUrl?.ifBlank { null }
                 }
             }
         }
@@ -406,6 +468,11 @@ fun HomeScreen() {
                         squareArtworkUrl = square.ifBlank { null }
                     }
                 },
+                onCanvasResolved = { canvas, _ ->
+                    if (currentTrackKey == targetKey) {
+                        canvasArtworkUrl = canvas.ifBlank { null }
+                    }
+                },
             )
             if (currentTrackKey == targetKey && art != null) {
                 if (appliedArtworkKey != targetKey) {
@@ -421,6 +488,7 @@ fun HomeScreen() {
                 if (currentTrackKey == targetKey) {
                     tallArtworkUrl = art.tallMasterUrl?.ifBlank { null }
                     squareArtworkUrl = art.squareMasterUrl?.ifBlank { null }
+                    canvasArtworkUrl = art.canvasUrl?.ifBlank { null }
                 }
             }
         }
@@ -573,10 +641,19 @@ fun HomeScreen() {
                             FullScreenArtwork(
                                 mediaState = mediaState,
                                 artwork = displayArtwork,
-                                tallVideoUrl = tallArtworkUrl,
+                                tallVideoUrl = activeFullScreenVideoUrl,
                                 positionProvider = { visualPosMs },
-                                animatedEnabled = animatedArtworkEnabled && !performanceMode,
+                                animatedEnabled = motionArtworkSource != MotionArtworkSource.OFF && !performanceMode,
                                 showBgInFullScreen = showBgInFullScreen,
+                                isCanvas = activeFullScreenIsCanvas,
+                                onMotionError = {
+                                    if (activeFullScreenIsCanvas) {
+                                        ArtworkRepository.invalidateCanvasCache(context, mediaState.title, mediaState.artist)
+                                        canvasArtworkUrl = null
+                                    } else {
+                                        tallArtworkUrl = null
+                                    }
+                                },
                                 onDismiss = { showFullScreenArtwork = false },
                                 onPlayPause = handlePlayPause,
                                 onNext = handleNext,

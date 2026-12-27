@@ -81,4 +81,6 @@ data class ArtworkResult(
     val smallBytes: ByteArray? = null,
     val tallMasterUrl: String? = null,
     val squareMasterUrl: String? = null,
+    val canvasUrl: String? = null,
+    val canvasType: String? = null,
 )

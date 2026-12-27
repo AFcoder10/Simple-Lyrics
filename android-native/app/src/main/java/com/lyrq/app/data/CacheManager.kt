@@ -11,6 +11,10 @@ data class CachedArtworkBytes(
     val smallBytes: ByteArray?,
     val tallMasterUrl: String? = null,
     val squareMasterUrl: String? = null,
+    val canvasUrl: String? = null,
+    val canvasType: String? = null,
+    val canvasTrackId: String? = null,
+    val canvasCheckedAt: Long? = null,
     val staticArtworkUrl: String? = null,
     val matchedAlbum: String? = null,
     val isrc: String? = null,
@@ -152,6 +156,10 @@ object CacheManager {
 
                 var tallMasterUrl: String? = null
                 var squareMasterUrl: String? = null
+                var canvasUrl: String? = null
+                var canvasType: String? = null
+                var canvasTrackId: String? = null
+                var canvasCheckedAt: Long? = null
                 var staticArtworkUrl: String? = null
                 var matchedAlbum: String? = null
                 var isrc: String? = null
@@ -162,6 +170,12 @@ object CacheManager {
                         val json = JSONObject(metaFile.readText(Charsets.UTF_8))
                         tallMasterUrl = json.optString("tall_master_url").ifEmpty { null }
                         squareMasterUrl = json.optString("square_master_url").ifEmpty { null }
+                        canvasUrl = json.optString("canvas_url").ifEmpty { null }
+                        canvasType = json.optString("canvas_type").ifEmpty { null }
+                        canvasTrackId = json.optString("canvas_track_id").ifEmpty { null }
+                        if (json.has("canvas_checked_at")) {
+                            canvasCheckedAt = json.optLong("canvas_checked_at").takeIf { it > 0L }
+                        }
                         staticArtworkUrl = json.optString("static_artwork_url").ifEmpty { null }
                         matchedAlbum = json.optString("matched_album").ifEmpty { null }
                         isrc = json.optString("isrc").ifEmpty { null }
@@ -172,7 +186,8 @@ object CacheManager {
                 }
 
                 if (largeBytes == null && smallBytes == null &&
-                    tallMasterUrl == null && squareMasterUrl == null && staticArtworkUrl == null
+                    tallMasterUrl == null && squareMasterUrl == null &&
+                    canvasUrl == null && staticArtworkUrl == null
                 ) {
                     return@withContext null
                 }
@@ -182,6 +197,10 @@ object CacheManager {
                     smallBytes = smallBytes ?: largeBytes,
                     tallMasterUrl = tallMasterUrl,
                     squareMasterUrl = squareMasterUrl,
+                    canvasUrl = canvasUrl,
+                    canvasType = canvasType,
+                    canvasTrackId = canvasTrackId,
+                    canvasCheckedAt = canvasCheckedAt,
                     staticArtworkUrl = staticArtworkUrl,
                     matchedAlbum = matchedAlbum,
                     isrc = isrc,
@@ -241,6 +260,10 @@ object CacheManager {
         staticArtworkUrl: String? = null,
         tallMasterUrl: String? = null,
         squareMasterUrl: String? = null,
+        canvasUrl: String? = null,
+        canvasType: String? = null,
+        canvasTrackId: String? = null,
+        canvasCheckedAt: Long? = null,
         matchedAlbum: String? = null,
         isrc: String? = null,
         durationMs: Int? = null,
@@ -256,6 +279,10 @@ object CacheManager {
             if (!staticArtworkUrl.isNullOrEmpty()) json.put("static_artwork_url", staticArtworkUrl)
             if (!tallMasterUrl.isNullOrEmpty()) json.put("tall_master_url", tallMasterUrl)
             if (!squareMasterUrl.isNullOrEmpty()) json.put("square_master_url", squareMasterUrl)
+            if (canvasUrl != null) json.put("canvas_url", canvasUrl)
+            if (canvasType != null) json.put("canvas_type", canvasType)
+            if (canvasTrackId != null) json.put("canvas_track_id", canvasTrackId)
+            if (canvasCheckedAt != null && canvasCheckedAt > 0L) json.put("canvas_checked_at", canvasCheckedAt)
             if (!matchedAlbum.isNullOrEmpty()) json.put("matched_album", matchedAlbum)
             if (!isrc.isNullOrEmpty()) json.put("isrc", isrc)
             if (durationMs != null && durationMs >= 1000) json.put("duration_ms", durationMs)

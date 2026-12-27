@@ -22,6 +22,8 @@ object ArtworkRepository {
     private const val ARTWORK_SIZE = 600
     private const val TIMEOUT_MS = 12_000
     private const val MAX_MEMORY_ENTRIES = 60
+    private const val CANVAS_POSITIVE_TTL_MS = 6L * 60 * 60 * 1000
+    private const val CANVAS_NEGATIVE_TTL_MS = 15L * 60 * 1000
 
     private fun deviceStorefront(): String =
         Locale.getDefault().country.lowercase(Locale.ROOT).takeIf { it.length == 2 } ?: "us"
@@ -66,6 +68,8 @@ object ArtworkRepository {
             smallBytes = cachedDisk.smallBytes,
             tallMasterUrl = cachedDisk.tallMasterUrl,
             squareMasterUrl = cachedDisk.squareMasterUrl,
+            canvasUrl = cachedDisk.canvasUrl,
+            canvasType = cachedDisk.canvasType,
         ).also {
             synchronized(memoryCache) { memoryCache[memKey] = it }
         }
@@ -80,6 +84,7 @@ object ArtworkRepository {
         isrc: String? = null,
         explicit: Boolean? = null,
         onAnimatedArtworkResolved: ((tallUrl: String, squareUrl: String) -> Unit)? = null,
+        onCanvasResolved: ((canvasUrl: String, canvasType: String) -> Unit)? = null,
     ): ArtworkResult? {
         var effectiveSong = songName.trim()
         var effectiveArtist = artistName.trim()
@@ -95,8 +100,6 @@ object ArtworkRepository {
         if (effectiveSong.isEmpty() || effectiveArtist.isEmpty()) return null
 
         val memKey = "${normalize(effectiveSong)}|${normalize(effectiveArtist)}"
-        synchronized(memoryCache) { memoryCache[memKey] }?.let { return it }
-
         val diskKey = CacheManager.makeKey(effectiveSong, effectiveArtist)
         val cachedDisk = CacheManager.readArtwork(context, diskKey)
 
@@ -104,6 +107,30 @@ object ArtworkRepository {
         val hintAlbum = albumName?.trim()?.ifEmpty { null } ?: cachedDisk?.matchedAlbum
         val hintIsrc = isrc?.trim()?.ifEmpty { null } ?: cachedDisk?.isrc
         val hintDuration = validDur ?: cachedDisk?.durationMs
+        val source = SettingsStore.motionArtworkSource.value
+
+        val cachedMem = synchronized(memoryCache) { memoryCache[memKey] }
+        if (cachedMem != null) {
+            scheduleMissingMotion(
+                context = context,
+                source = source,
+                songName = effectiveSong,
+                artistName = effectiveArtist,
+                albumName = hintAlbum,
+                durationMs = hintDuration,
+                isrc = hintIsrc,
+                explicit = explicit,
+                diskKey = diskKey,
+                memKey = memKey,
+                currentTall = cachedMem.tallMasterUrl,
+                currentSquare = cachedMem.squareMasterUrl,
+                currentCanvas = cachedMem.canvasUrl,
+                canvasCheckedAt = cachedDisk?.canvasCheckedAt,
+                onAnimatedArtworkResolved = onAnimatedArtworkResolved,
+                onCanvasResolved = onCanvasResolved,
+            )
+            return cachedMem
+        }
 
         if (cachedDisk != null && (cachedDisk.largeBytes != null || cachedDisk.smallBytes != null)) {
             val result = ArtworkResult(
@@ -111,26 +138,29 @@ object ArtworkRepository {
                 smallBytes = cachedDisk.smallBytes,
                 tallMasterUrl = cachedDisk.tallMasterUrl,
                 squareMasterUrl = cachedDisk.squareMasterUrl,
+                canvasUrl = cachedDisk.canvasUrl,
+                canvasType = cachedDisk.canvasType,
             )
             synchronized(memoryCache) { memoryCache[memKey] = result }
 
-            val needsAnim = cachedDisk.tallMasterUrl.isNullOrEmpty() || cachedDisk.squareMasterUrl.isNullOrEmpty()
-            if (SettingsStore.animatedArtworkEnabled.value && needsAnim) {
-                bgScope.launch {
-                    resolveAnimatedInBackground(
-                        context = context,
-                        songName = effectiveSong,
-                        artistName = effectiveArtist,
-                        albumName = hintAlbum,
-                        durationMs = hintDuration,
-                        isrc = hintIsrc,
-                        explicit = explicit,
-                        diskKey = diskKey,
-                        memKey = memKey,
-                        onResolved = onAnimatedArtworkResolved,
-                    )
-                }
-            }
+            scheduleMissingMotion(
+                context = context,
+                source = source,
+                songName = effectiveSong,
+                artistName = effectiveArtist,
+                albumName = hintAlbum,
+                durationMs = hintDuration,
+                isrc = hintIsrc,
+                explicit = explicit,
+                diskKey = diskKey,
+                memKey = memKey,
+                currentTall = cachedDisk.tallMasterUrl,
+                currentSquare = cachedDisk.squareMasterUrl,
+                currentCanvas = cachedDisk.canvasUrl,
+                canvasCheckedAt = cachedDisk.canvasCheckedAt,
+                onAnimatedArtworkResolved = onAnimatedArtworkResolved,
+                onCanvasResolved = onCanvasResolved,
+            )
             return result
         }
 
@@ -173,6 +203,8 @@ object ArtworkRepository {
             smallBytes = bytes,
             tallMasterUrl = cachedDisk?.tallMasterUrl,
             squareMasterUrl = cachedDisk?.squareMasterUrl,
+            canvasUrl = cachedDisk?.canvasUrl,
+            canvasType = cachedDisk?.canvasType,
         )
         synchronized(memoryCache) { memoryCache[memKey] = result }
 
@@ -190,25 +222,148 @@ object ArtworkRepository {
             artist = effectiveArtist,
         )
 
-        val needsAnim = result.tallMasterUrl.isNullOrEmpty() || result.squareMasterUrl.isNullOrEmpty()
-        if (SettingsStore.animatedArtworkEnabled.value && needsAnim) {
-            bgScope.launch {
-                resolveAnimatedInBackground(
-                    context = context,
-                    songName = effectiveSong,
-                    artistName = effectiveArtist,
-                    albumName = matchedAlbum,
-                    durationMs = resolvedDuration,
-                    isrc = matchedIsrc,
-                    explicit = explicit,
-                    diskKey = diskKey,
-                    memKey = memKey,
-                    onResolved = onAnimatedArtworkResolved,
-                )
-            }
-        }
+        scheduleMissingMotion(
+            context = context,
+            source = source,
+            songName = effectiveSong,
+            artistName = effectiveArtist,
+            albumName = matchedAlbum,
+            durationMs = resolvedDuration,
+            isrc = matchedIsrc,
+            explicit = explicit,
+            diskKey = diskKey,
+            memKey = memKey,
+            currentTall = result.tallMasterUrl,
+            currentSquare = result.squareMasterUrl,
+            currentCanvas = result.canvasUrl,
+            canvasCheckedAt = cachedDisk?.canvasCheckedAt,
+            onAnimatedArtworkResolved = onAnimatedArtworkResolved,
+            onCanvasResolved = onCanvasResolved,
+        )
 
         return result
+    }
+
+    fun invalidateCanvasCache(context: Context, songName: String, artistName: String) {
+        val memKey = "${normalize(songName)}|${normalize(artistName)}"
+        synchronized(memoryCache) {
+            memoryCache[memKey]?.let { prev ->
+                memoryCache[memKey] = prev.copy(canvasUrl = null, canvasType = null)
+            }
+        }
+        val diskKey = CacheManager.makeKey(songName, artistName)
+        bgScope.launch {
+            CacheManager.writeArtworkLinks(
+                context = context,
+                key = diskKey,
+                canvasUrl = "",
+                canvasType = "",
+                canvasCheckedAt = 0L,
+            )
+        }
+    }
+
+    private fun isCanvasCacheFresh(canvasUrl: String?, checkedAt: Long?): Boolean {
+        if (checkedAt == null || checkedAt <= 0L) return false
+        val ttl = if (!canvasUrl.isNullOrEmpty()) CANVAS_POSITIVE_TTL_MS else CANVAS_NEGATIVE_TTL_MS
+        return (System.currentTimeMillis() - checkedAt) < ttl
+    }
+
+    private fun scheduleMissingMotion(
+        context: Context,
+        source: MotionArtworkSource,
+        songName: String,
+        artistName: String,
+        albumName: String?,
+        durationMs: Int?,
+        isrc: String?,
+        explicit: Boolean?,
+        diskKey: String,
+        memKey: String,
+        currentTall: String?,
+        currentSquare: String?,
+        currentCanvas: String?,
+        canvasCheckedAt: Long?,
+        onAnimatedArtworkResolved: ((String, String) -> Unit)?,
+        onCanvasResolved: ((String, String) -> Unit)?,
+    ) {
+        if (source == MotionArtworkSource.OFF) return
+        val needsApple = source.usesApple &&
+            (currentTall.isNullOrEmpty() || currentSquare.isNullOrEmpty())
+        val canvasFresh = isCanvasCacheFresh(currentCanvas, canvasCheckedAt)
+        val shouldTryCanvasNow = when (source) {
+            MotionArtworkSource.CANVAS_ONLY -> !canvasFresh
+            MotionArtworkSource.CANVAS_FIRST -> !canvasFresh
+            MotionArtworkSource.APPLE_FIRST -> currentTall.isNullOrEmpty() && !canvasFresh
+            MotionArtworkSource.APPLE_ONLY, MotionArtworkSource.OFF -> false
+        }
+        if (!needsApple && !shouldTryCanvasNow) return
+
+        bgScope.launch {
+            var resolvedTall = currentTall.orEmpty()
+            var resolvedCanvas = currentCanvas.orEmpty()
+
+            if (source == MotionArtworkSource.APPLE_FIRST) {
+                if (needsApple) {
+                    val (t, _) = resolveAnimatedInBackground(
+                        context = context,
+                        songName = songName,
+                        artistName = artistName,
+                        albumName = albumName,
+                        durationMs = durationMs,
+                        isrc = isrc,
+                        explicit = explicit,
+                        diskKey = diskKey,
+                        memKey = memKey,
+                        onResolved = onAnimatedArtworkResolved,
+                    )
+                    if (t.isNotEmpty()) resolvedTall = t
+                }
+                if (resolvedTall.isEmpty() && !canvasFresh) {
+                    resolveCanvasInBackground(
+                        context = context,
+                        songName = songName,
+                        artistName = artistName,
+                        albumName = albumName,
+                        durationMs = durationMs,
+                        isrc = isrc,
+                        explicit = explicit,
+                        diskKey = diskKey,
+                        memKey = memKey,
+                        onResolved = onCanvasResolved,
+                    )
+                }
+            } else {
+                if (shouldTryCanvasNow) {
+                    resolvedCanvas = resolveCanvasInBackground(
+                        context = context,
+                        songName = songName,
+                        artistName = artistName,
+                        albumName = albumName,
+                        durationMs = durationMs,
+                        isrc = isrc,
+                        explicit = explicit,
+                        diskKey = diskKey,
+                        memKey = memKey,
+                        onResolved = onCanvasResolved,
+                    )
+                }
+                if (needsApple) {
+                    resolveAnimatedInBackground(
+                        context = context,
+                        songName = songName,
+                        artistName = artistName,
+                        albumName = albumName,
+                        durationMs = durationMs,
+                        isrc = isrc,
+                        explicit = explicit,
+                        diskKey = diskKey,
+                        memKey = memKey,
+                        onResolved = onAnimatedArtworkResolved,
+                    )
+                }
+            }
+        }
     }
 
     fun clearMemoryCache() {
@@ -226,7 +381,7 @@ object ArtworkRepository {
         diskKey: String,
         memKey: String,
         onResolved: ((String, String) -> Unit)?,
-    ) {
+    ): Pair<String, String> {
         try {
             var resolvedAlbum = albumName?.trim()?.ifEmpty { null }
             var resolvedIsrc = isrc?.trim()?.ifEmpty { null }
@@ -251,10 +406,10 @@ object ArtworkRepository {
                     }
                 }
             }
-            val validAlbum = resolvedAlbum ?: return
+            val validAlbum = resolvedAlbum ?: return "" to ""
 
             val animJson = postAnimatedArtwork(songName, artistName, validAlbum, resolvedDur, resolvedIsrc, explicit)
-                ?: return
+                ?: return "" to ""
             val animObj = animJson.optJSONObject("animated_artworks")
 
             val tallUrl = animJson.optNonEmpty("custom_size_url")
@@ -284,9 +439,90 @@ object ArtworkRepository {
                     }
                 }
                 onResolved?.invoke(tallUrl, squareUrl)
+                return tallUrl to squareUrl
             }
         } catch (_: Exception) {
         }
+        return "" to ""
+    }
+
+    private suspend fun resolveCanvasInBackground(
+        context: Context,
+        songName: String,
+        artistName: String,
+        albumName: String?,
+        durationMs: Int?,
+        isrc: String?,
+        explicit: Boolean?,
+        diskKey: String,
+        memKey: String,
+        onResolved: ((String, String) -> Unit)?,
+    ): String {
+        try {
+            var resolvedAlbum = albumName?.trim()?.ifEmpty { null }
+            var resolvedIsrc = isrc?.trim()?.ifEmpty { null }
+            var resolvedDur = durationMs?.takeIf { it in 1_000..36_000_000 }
+
+            if (resolvedAlbum == null || resolvedIsrc == null || resolvedDur == null) {
+                CacheManager.readArtwork(context, diskKey)?.let { cached ->
+                    resolvedAlbum = resolvedAlbum ?: cached.matchedAlbum
+                    resolvedIsrc = resolvedIsrc ?: cached.isrc
+                    resolvedDur = resolvedDur ?: cached.durationMs
+                }
+            }
+
+            val json = postSpotifyCanvas(
+                songName = songName,
+                artistName = artistName,
+                albumName = resolvedAlbum,
+                durationMs = resolvedDur,
+                isrc = resolvedIsrc,
+                explicit = explicit,
+            ) ?: return ""
+
+            val found = json.optBoolean("found", false)
+            val confidence = json.optNonEmpty("confidence").orEmpty()
+            val canvasType = json.optNonEmpty("canvas_type").orEmpty()
+            val rawUrl = json.optNonEmpty("canvas_url").orEmpty()
+            val trackId = json.optNonEmpty("track_id").orEmpty()
+            val isPlayableVideo = found &&
+                rawUrl.startsWith("https://", ignoreCase = true) &&
+                !confidence.equals("none", ignoreCase = true) &&
+                !canvasType.equals("IMAGE", ignoreCase = true)
+
+            val now = System.currentTimeMillis()
+            if (isPlayableVideo) {
+                CacheManager.writeArtworkLinks(
+                    context = context,
+                    key = diskKey,
+                    canvasUrl = rawUrl,
+                    canvasType = canvasType,
+                    canvasTrackId = trackId,
+                    canvasCheckedAt = now,
+                )
+                synchronized(memoryCache) {
+                    memoryCache[memKey]?.let { prev ->
+                        memoryCache[memKey] = prev.copy(
+                            canvasUrl = rawUrl,
+                            canvasType = canvasType,
+                        )
+                    }
+                }
+                onResolved?.invoke(rawUrl, canvasType)
+                return rawUrl
+            } else {
+                CacheManager.writeArtworkLinks(
+                    context = context,
+                    key = diskKey,
+                    canvasUrl = "",
+                    canvasType = "",
+                    canvasTrackId = trackId,
+                    canvasCheckedAt = now,
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return ""
     }
 
     private suspend fun postStaticArtwork(
@@ -332,6 +568,27 @@ object ArtworkRepository {
             put("quality", 720)
             put("width", 720)
             put("height", 960)
+        },
+    )
+
+    private suspend fun postSpotifyCanvas(
+        songName: String,
+        artistName: String,
+        albumName: String?,
+        durationMs: Int?,
+        isrc: String?,
+        explicit: Boolean?,
+    ): JSONObject? = postJson(
+        "$BASE_URL/api/v1/spotify-canvas",
+        JSONObject().apply {
+            put("song_name", songName)
+            put("artist_name", artistName)
+            put("storefront", deviceStorefront())
+            if (!albumName.isNullOrEmpty()) put("album_name", albumName.trim())
+            if (durationMs != null) put("duration_ms", durationMs)
+            if (!isrc.isNullOrEmpty()) put("isrc", isrc)
+            if (explicit != null) put("explicit", explicit)
+            put("mode", "json")
         },
     )
 

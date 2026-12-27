@@ -24,7 +24,7 @@ import java.util.Locale
 object LyricsRepository {
     private const val TAG = "LyricsRepository"
     private const val API_URL = "https://bareminimum-lyrics.vercel.app/api/v1/lyrics"
-    private const val MIN_BAREMINIMUM_SCORE = 0.85
+    private const val MIN_BAREMINIMUM_SCORE = 0.95
     private const val TIMEOUT_MS = 12_000
     private const val MAX_MEMORY_ENTRIES = 100
 

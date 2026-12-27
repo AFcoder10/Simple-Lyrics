@@ -139,6 +139,7 @@ fun HomeScreen() {
     val animatedArtworkEnabled by SettingsStore.animatedArtworkEnabled.collectAsStateWithLifecycle()
     val motionArtworkSource by SettingsStore.motionArtworkSource.collectAsStateWithLifecycle()
     val showBgInFullScreen by SettingsStore.showBackgroundInFullScreenArtwork.collectAsStateWithLifecycle()
+    val upNextEnabled by SettingsStore.upNextEnabled.collectAsStateWithLifecycle()
     val providerOrder by SettingsStore.providerOrder.collectAsStateWithLifecycle()
     val fontSizeSp by SettingsStore.lyricsFontSize.collectAsStateWithLifecycle()
     val romanization by SettingsStore.romanizationEnabled.collectAsStateWithLifecycle()
@@ -563,10 +564,10 @@ fun HomeScreen() {
 
     // Prefetch & cache upcoming track artwork BEFORE the 15s Up Next window so the cover
     // is already ready to show and instant when the next song starts playing.
-    LaunchedEffect(nextQueueTrack?.title, nextQueueTrack?.artist) {
+    LaunchedEffect(upNextEnabled, nextQueueTrack?.title, nextQueueTrack?.artist) {
         val next = nextQueueTrack
         nextTrackArtwork = null
-        if (next == null || next.title.isBlank() || next.artist.isBlank()) return@LaunchedEffect
+        if (!upNextEnabled || next == null || next.title.isBlank() || next.artist.isBlank()) return@LaunchedEffect
 
         val cached = withContext(Dispatchers.IO) {
             ArtworkRepository.getCachedInstant(context, next.title, next.artist)
@@ -597,8 +598,9 @@ fun HomeScreen() {
         label = "stage_rotate",
     )
     // Show Up Next during the final 15s→2s of a song when another track is queued (portrait & landscape).
-    val inOutroUpNextWindow by remember(mediaState.durationMs, nextQueueTrack?.id) {
+    val inOutroUpNextWindow by remember(upNextEnabled, mediaState.durationMs, nextQueueTrack?.id) {
         derivedStateOf {
+            if (!upNextEnabled) return@derivedStateOf false
             val dur = mediaState.durationMs
             val rem = dur - visualPosMs
             dur >= 20_000L && nextQueueTrack != null && rem in 2_001L..15_000L

@@ -73,6 +73,9 @@ object SettingsStore {
     val showBackgroundInFullScreenArtwork: StateFlow<Boolean> =
         _showBackgroundInFullScreenArtwork.asStateFlow()
 
+    private val _upNextEnabled = MutableStateFlow(true)
+    val upNextEnabled: StateFlow<Boolean> = _upNextEnabled.asStateFlow()
+
     private val _backgroundStyle = MutableStateFlow(BackgroundStyle.SPINNING_BLUR)
     val backgroundStyle: StateFlow<BackgroundStyle> = _backgroundStyle.asStateFlow()
 
@@ -140,6 +143,7 @@ object SettingsStore {
             _animatedArtworkEnabled.value = motionSource.usesApple
             _showBackgroundInFullScreenArtwork.value =
                 prefs.getBoolean("show_background_in_full_screen_artwork", false)
+            _upNextEnabled.value = prefs.getBoolean("up_next_enabled", true)
 
             val styleIdx = prefs.getInt("background_style", 0)
                 .coerceIn(0, BackgroundStyle.entries.lastIndex)
@@ -238,6 +242,11 @@ object SettingsStore {
     fun setShowBackgroundInFullScreenArtwork(value: Boolean) {
         _showBackgroundInFullScreenArtwork.value = value
         prefs.edit().putBoolean("show_background_in_full_screen_artwork", value).apply()
+    }
+
+    fun setUpNextEnabled(value: Boolean) {
+        _upNextEnabled.value = value
+        prefs.edit().putBoolean("up_next_enabled", value).apply()
     }
 
     fun setBackgroundStyle(style: BackgroundStyle) {

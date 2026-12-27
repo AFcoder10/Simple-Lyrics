@@ -331,6 +331,7 @@ private fun AppearanceSettingsPage(
     val bgStyle by SettingsStore.backgroundStyle.collectAsState()
     val motionSource by SettingsStore.motionArtworkSource.collectAsState()
     val showBgFullScreen by SettingsStore.showBackgroundInFullScreenArtwork.collectAsState()
+    val upNextEnabled by SettingsStore.upNextEnabled.collectAsState()
     val perfMode by SettingsStore.performanceModeEnabled.collectAsState()
 
     Column(
@@ -366,6 +367,15 @@ private fun AppearanceSettingsPage(
                 iconColor = AccentCyan,
                 checked = showBgFullScreen,
                 onCheckedChange = SettingsStore::setShowBackgroundInFullScreenArtwork,
+            )
+            GroupDivider()
+            SettingsToggleRow(
+                title = "Up Next Preview",
+                subtitle = "Show upcoming track during the last 15 seconds",
+                icon = BadgeIcon.Sparkle,
+                iconColor = AccentTeal,
+                checked = upNextEnabled,
+                onCheckedChange = SettingsStore::setUpNextEnabled,
             )
         }
 

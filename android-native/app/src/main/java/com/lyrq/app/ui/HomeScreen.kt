@@ -15,6 +15,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -166,8 +167,9 @@ fun HomeScreen() {
     var showFullScreenArtwork by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showLyricsSwitch by remember { mutableStateOf(false) }
-    var showUpNext by remember { mutableStateOf(false) }
     val upcomingTracks = remember(mediaState.queue) { upcomingQueueTracks(mediaState.queue) }
+    val nextQueueTrack = upcomingTracks.firstOrNull()
+    var nextTrackArtwork by remember { mutableStateOf<Bitmap?>(null) }
     var switchingProviderId by remember { mutableStateOf<String?>(null) }
     var switchStatusMsg by remember { mutableStateOf<String?>(null) }
     var isAppStarted by remember { mutableStateOf(true) }
@@ -244,7 +246,6 @@ fun HomeScreen() {
     LaunchedEffect(isLandscape) {
         if (isLandscape) {
             showFullScreenArtwork = false
-            showUpNext = false
             controlsVisible = true
             interactionTick++
         }
@@ -304,10 +305,9 @@ fun HomeScreen() {
         }
     }
 
-    // Back press closes sheets, full-screen artwork, or settings before exiting app
-    BackHandler(enabled = showUpNext || showFullScreenArtwork || showSettings) {
+    // Back press closes full-screen artwork or settings before exiting app
+    BackHandler(enabled = showFullScreenArtwork || showSettings) {
         when {
-            showUpNext -> showUpNext = false
             showSettings -> showSettings = false
             showFullScreenArtwork -> showFullScreenArtwork = false
         }
@@ -561,22 +561,56 @@ fun HomeScreen() {
         MediaNotificationListener.seekTo(ms)
     }
 
+    // Prefetch & cache upcoming track artwork BEFORE the 15s Up Next window so the cover
+    // is already ready to show and instant when the next song starts playing.
+    LaunchedEffect(nextQueueTrack?.title, nextQueueTrack?.artist) {
+        val next = nextQueueTrack
+        nextTrackArtwork = null
+        if (next == null || next.title.isBlank() || next.artist.isBlank()) return@LaunchedEffect
+
+        val cached = withContext(Dispatchers.IO) {
+            ArtworkRepository.getCachedInstant(context, next.title, next.artist)
+        }
+        val cachedBmp = cached?.largeBytes?.let { bytes ->
+            withContext(Dispatchers.Default) { decodeSampledBitmap(bytes, maxDimPx = 320) }
+        }
+        if (cachedBmp != null) {
+            nextTrackArtwork = cachedBmp
+            return@LaunchedEffect
+        }
+
+        val fetched = withContext(Dispatchers.IO) {
+            ArtworkRepository.fetchArtwork(context, next.title, next.artist)
+        }
+        val fetchedBmp = fetched?.largeBytes?.let { bytes ->
+            withContext(Dispatchers.Default) { decodeSampledBitmap(bytes, maxDimPx = 320) }
+        }
+        if (fetchedBmp != null) {
+            nextTrackArtwork = fetchedBmp
+        }
+    }
+
     val fluidRotateEase = CubicBezierEasing(0.32f, 0f, 0.22f, 1f)
     val rotateProgress by animateFloatAsState(
         targetValue = if (isLandscape) 1f else 0f,
         animationSpec = tween(durationMillis = 520, easing = fluidRotateEase),
         label = "stage_rotate",
     )
-    // Shrink landscape artwork during the final 15s→2s of a song when another track is queued.
-    val inOutroUpNextWindow by remember(mediaState.durationMs, upcomingTracks.firstOrNull()?.id, isLandscape) {
+    // Show Up Next during the final 15s→2s of a song when another track is queued (portrait & landscape).
+    val inOutroUpNextWindow by remember(mediaState.durationMs, nextQueueTrack?.id) {
         derivedStateOf {
-            if (!isLandscape) return@derivedStateOf false
             val dur = mediaState.durationMs
             val rem = dur - visualPosMs
-            dur >= 20_000L && upcomingTracks.isNotEmpty() && rem in 2_001L..15_000L
+            dur >= 20_000L && nextQueueTrack != null && rem in 2_001L..15_000L
         }
     }
-    val landscapeShrinkActive = controlsVisible || inOutroUpNextWindow
+    val portraitUpNextVisible = !isLandscape && !mediaState.isEmpty && inOutroUpNextWindow
+    val portraitUpNextFadeDp by animateDpAsState(
+        targetValue = if (portraitUpNextVisible) 46.dp else 0.dp,
+        animationSpec = tween(durationMillis = 280, easing = fluidRotateEase),
+        label = "portrait_up_next_fade",
+    )
+    val landscapeShrinkActive = controlsVisible || (isLandscape && inOutroUpNextWindow)
     val controlsProgress by animateFloatAsState(
         targetValue = if (landscapeShrinkActive) 1f else 0f,
         animationSpec = tween(durationMillis = if (landscapeShrinkActive) 380 else 360, easing = fluidRotateEase),
@@ -723,13 +757,6 @@ fun HomeScreen() {
                                         animatedVisibilityScope = this@AnimatedContent,
                                     )
 
-                                    if (!mediaState.isEmpty) {
-                                        UpNextStrip(
-                                            upcoming = upcomingTracks,
-                                            onClick = { showUpNext = true },
-                                        )
-                                    }
-
                                     if (mediaState.isEmpty) {
                                         Box(
                                             modifier = Modifier
@@ -762,43 +789,61 @@ fun HomeScreen() {
                                             }
                                         }
                                     } else {
-                                        LyricsView(
-                                            trackKey = mediaState.trackKey,
-                                            lyricsData = lyricsData,
-                                            positionProvider = {
-                                                if (useLyricsOffset) {
-                                                    (visualPosMs + lyricsOffsetMs).coerceAtLeast(0L)
-                                                } else {
-                                                    visualPosMs
-                                                }
-                                            },
-                                            isLoading = lyricsLoading,
-                                            errorMessage = lyricsError,
-                                            controlsVisible = controlsVisible,
-                                            fontSizeSp = fontSizeSp,
-                                            romanizationEnabled = romanization,
-                                            performanceMode = performanceMode,
-                                            isAppStarted = isAppStarted,
-                                            hapticEnabled = hapticEnabled,
-                                            hapticIntensity = hapticIntensity,
-                                            wordToWordHapticsEnabled = wordToWordHaptics,
-                                            onSeekMs = { target ->
-                                                registerInteraction()
-                                                clock.beginSeek(target)
-                                                visualPosMs = clock.positionMs
-                                                MediaNotificationListener.seekTo(target)
-                                                scope.launch {
-                                                    delay(250L)
-                                                    MediaNotificationListener.refreshState()
-                                                }
-                                            },
-                                            onLyricsInteraction = {
-                                                useLyricsOffset = false
-                                            },
+                                        Box(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxWidth(),
-                                        )
+                                        ) {
+                                            LyricsView(
+                                                trackKey = mediaState.trackKey,
+                                                lyricsData = lyricsData,
+                                                positionProvider = {
+                                                    if (useLyricsOffset) {
+                                                        (visualPosMs + lyricsOffsetMs).coerceAtLeast(0L)
+                                                    } else {
+                                                        visualPosMs
+                                                    }
+                                                },
+                                                isLoading = lyricsLoading,
+                                                errorMessage = lyricsError,
+                                                controlsVisible = controlsVisible,
+                                                topFadeExtraDp = portraitUpNextFadeDp,
+                                                fontSizeSp = fontSizeSp,
+                                                romanizationEnabled = romanization,
+                                                performanceMode = performanceMode,
+                                                isAppStarted = isAppStarted,
+                                                hapticEnabled = hapticEnabled,
+                                                hapticIntensity = hapticIntensity,
+                                                wordToWordHapticsEnabled = wordToWordHaptics,
+                                                onSeekMs = { target ->
+                                                    registerInteraction()
+                                                    clock.beginSeek(target)
+                                                    visualPosMs = clock.positionMs
+                                                    MediaNotificationListener.seekTo(target)
+                                                    scope.launch {
+                                                        delay(250L)
+                                                        MediaNotificationListener.refreshState()
+                                                    }
+                                                },
+                                                onLyricsInteraction = {
+                                                    useLyricsOffset = false
+                                                },
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+
+                                            PortraitUpNextOverlay(
+                                                nextTrack = nextQueueTrack,
+                                                artwork = nextTrackArtwork,
+                                                visible = portraitUpNextVisible,
+                                                onClick = { track ->
+                                                    controlsVisible = false
+                                                    MediaNotificationListener.skipToQueueItem(track.id)
+                                                },
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .fillMaxWidth(),
+                                            )
+                                        }
                                     }
                                 }
 
@@ -924,7 +969,8 @@ fun HomeScreen() {
                             controlsVisible = controlsVisible,
                             controlsProgress = controlsProgress,
                             outroUpNextVisible = inOutroUpNextWindow && !controlsVisible,
-                            nextQueueTrack = upcomingTracks.firstOrNull(),
+                            nextQueueTrack = nextQueueTrack,
+                            nextQueueArtwork = nextTrackArtwork,
                             onUpNextClick = { track ->
                                 controlsVisible = false
                                 MediaNotificationListener.skipToQueueItem(track.id)
@@ -1250,17 +1296,6 @@ fun HomeScreen() {
                 },
             )
         }
-
-        if (showUpNext && !isLandscape && upcomingTracks.isNotEmpty()) {
-            UpNextSheet(
-                upcoming = upcomingTracks,
-                onSelectTrack = { track ->
-                    showUpNext = false
-                    MediaNotificationListener.skipToQueueItem(track.id)
-                },
-                onDismiss = { showUpNext = false },
-            )
-        }
     }
 }
 
@@ -1293,6 +1328,7 @@ private fun LandscapeLeftPane(
     controlsProgress: Float,
     outroUpNextVisible: Boolean = false,
     nextQueueTrack: QueueTrack? = null,
+    nextQueueArtwork: Bitmap? = null,
     onUpNextClick: (QueueTrack) -> Unit = {},
     hideArtworkSlot: Boolean = false,
     positionProvider: () -> Long,
@@ -1506,6 +1542,7 @@ private fun LandscapeLeftPane(
 
         LandscapeUpNextCard(
             nextTrack = nextQueueTrack,
+            artwork = nextQueueArtwork,
             visible = outroUpNextVisible,
             onClick = onUpNextClick,
             modifier = Modifier

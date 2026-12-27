@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyrq.app.core.HapticsHelper
@@ -286,6 +287,7 @@ fun LyricsView(
     errorMessage: String?,
     controlsVisible: Boolean,
     alwaysFadeBottom: Boolean = false,
+    topFadeExtraDp: Dp = 0.dp,
     fontSizeSp: Float,
     romanizationEnabled: Boolean,
     performanceMode: Boolean,
@@ -519,12 +521,15 @@ fun LyricsView(
                         1.0f to Color.Transparent,
                     )
                 } else {
+                    val topClearStop = (topFadeExtraDp.toPx() / h).coerceIn(0f, 0.25f)
+                    val topFullStop = (topClearStop + topStop).coerceIn(topClearStop + 0.01f, 0.35f)
                     val fadeStart = ((h - 680f) / h).coerceIn(0.14f, 0.86f)
                     val fadeEnd = ((h - 520f) / h).coerceIn(fadeStart, 0.91f)
                     val bottomMask = Color.White.copy(alpha = bottomFadeAlpha)
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        topStop to Color.White,
+                        topClearStop to Color.Transparent,
+                        topFullStop to Color.White,
                         fadeStart to Color.White,
                         fadeEnd to bottomMask,
                         1.0f to Color.Transparent,

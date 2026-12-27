@@ -23,6 +23,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -92,6 +95,9 @@ fun SquareAnimatedArtworkPlayer(
         }
     }
     var firstFrameReady by remember(url) { mutableStateOf(false) }
+    var sqTextureRef by remember { mutableStateOf<TextureView?>(null) }
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(player, url) {
         firstFrameReady = false
@@ -102,6 +108,25 @@ fun SquareAnimatedArtworkPlayer(
     LaunchedEffect(player, isPlaying, url) {
         player.playWhenReady = isPlaying
         if (isPlaying) player.play() else player.pause()
+    }
+
+    DisposableEffect(lifecycleOwner, player, url) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> player.pause()
+                Lifecycle.Event.ON_RESUME -> {
+                    sqTextureRef?.let { player.setVideoTextureView(it) }
+                    if (currentIsPlaying) {
+                        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                        player.playWhenReady = true
+                        player.play()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     DisposableEffect(player) {
@@ -130,11 +155,18 @@ fun SquareAnimatedArtworkPlayer(
                     isClickable = false
                     isFocusable = false
                     isFocusableInTouchMode = false
+                    sqTextureRef = this
                     player.setVideoTextureView(this)
                 }
             },
-            update = { tv -> player.setVideoTextureView(tv) },
-            onRelease = { tv -> player.clearVideoTextureView(tv) },
+            update = { tv ->
+                sqTextureRef = tv
+                player.setVideoTextureView(tv)
+            },
+            onRelease = { tv ->
+                if (sqTextureRef === tv) sqTextureRef = null
+                player.clearVideoTextureView(tv)
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -180,6 +212,8 @@ fun AnimatedArtworkPlayer(
     var videoHeight by remember(url) { mutableStateOf(player.videoSize.height) }
     val currentOnPlaybackError by rememberUpdatedState(onPlaybackError)
     val currentCenterCrop by rememberUpdatedState(centerCrop)
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(url) {
         AnimatedArtworkPreloader.preload(context, url)
@@ -188,6 +222,42 @@ fun AnimatedArtworkPlayer(
     LaunchedEffect(player, isPlaying, url) {
         player.playWhenReady = isPlaying
         if (isPlaying) player.play() else player.pause()
+    }
+
+    // Resume Canvas / Apple live artwork automatically when returning from background
+    // (LaunchedEffect keys don't change on ON_RESUME, and TextureView surfaces rebind).
+    DisposableEffect(lifecycleOwner, player, url) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    player.pause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (player.mediaItemCount == 0) {
+                        AnimatedArtworkPreloader.preload(context, url)
+                    }
+                    textureViewRef?.let { tv ->
+                        player.clearVideoTextureView(tv)
+                        player.setVideoTextureView(tv)
+                        if (currentCenterCrop) {
+                            applyCenterCropMatrix(tv, videoWidth, videoHeight)
+                        } else {
+                            tv.setTransform(null)
+                        }
+                    }
+                    if (currentIsPlaying) {
+                        if (player.playbackState == Player.STATE_IDLE) {
+                            player.prepare()
+                        }
+                        player.playWhenReady = true
+                        player.play()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Sample reflection at ~10 fps (instead of 60 fps) to avoid stalling the GPU with

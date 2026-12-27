@@ -606,7 +606,7 @@ fun HomeScreen() {
     }
     val portraitUpNextVisible = !isLandscape && !mediaState.isEmpty && inOutroUpNextWindow
     val portraitUpNextFadeDp by animateDpAsState(
-        targetValue = if (portraitUpNextVisible) 46.dp else 0.dp,
+        targetValue = if (portraitUpNextVisible) 66.dp else 0.dp,
         animationSpec = tween(durationMillis = if (portraitUpNextVisible) 520 else 420, easing = fluidRotateEase),
         label = "portrait_up_next_fade",
     )

@@ -89,7 +89,6 @@ fun PortraitUpNextOverlay(
     ) {
         val track = displayTrack ?: return@AnimatedVisibility
         val thumb = remember(displayBmp) { displayBmp?.asImageBitmap() }
-        val lineText = if (track.artist.isNotBlank()) "${track.title} · ${track.artist}" else track.title
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -98,12 +97,12 @@ fun PortraitUpNextOverlay(
                 .background(Color(0x28000000))
                 .border(0.7.dp, Color(0x18FFFFFF), RoundedCornerShape(12.dp))
                 .clickable { onClick(track) }
-                .padding(horizontal = 9.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(38.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(Color(0x1EFFFFFF)),
                 contentAlignment = Alignment.Center,
@@ -119,7 +118,7 @@ fun PortraitUpNextOverlay(
                     Text(
                         text = "♪",
                         color = Color.White.copy(alpha = 0.55f),
-                        fontSize = 14.sp,
+                        fontSize = 16.sp,
                     )
                 }
             }
@@ -134,20 +133,31 @@ fun PortraitUpNextOverlay(
                     text = "UP NEXT",
                     fontFamily = InterFont,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 9.sp,
+                    fontSize = 8.5.sp,
                     letterSpacing = 0.9.sp,
                     color = Color.White.copy(alpha = 0.48f),
                     maxLines = 1,
                 )
                 FadingMarqueeText(
-                    text = lineText,
+                    text = track.title,
                     style = TextStyle(
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        color = Color.White.copy(alpha = 0.88f),
+                        fontFamily = DisplayFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                        color = Color.White,
                     ),
                 )
+                if (track.artist.isNotBlank()) {
+                    FadingMarqueeText(
+                        text = track.artist,
+                        style = TextStyle(
+                            fontFamily = InterFont,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.5.sp,
+                            color = Color.White.copy(alpha = 0.64f),
+                        ),
+                    )
+                }
             }
 
             Spacer(Modifier.width(6.dp))

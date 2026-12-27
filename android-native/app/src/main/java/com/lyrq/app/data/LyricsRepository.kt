@@ -242,7 +242,6 @@ object LyricsRepository {
         }
         if (parsed.isEmpty) return null
 
-        val cacheKey = CacheManager.makeKey(rawSong, rawArtist)
         synchronized(memoryCache) { memoryCache[cacheKey] = ttml }
         synchronized(memoryProviderCache) { memoryProviderCache[cacheKey] = providerLabel }
         CacheManager.writeLyrics(context, cacheKey, ttml, rawSong, rawArtist, providerLabel, pinned = true)

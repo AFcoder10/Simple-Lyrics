@@ -165,6 +165,8 @@ fun HomeScreen() {
     var showFullScreenArtwork by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showLyricsSwitch by remember { mutableStateOf(false) }
+    var showUpNext by remember { mutableStateOf(false) }
+    val upcomingTracks = remember(mediaState.queue) { upcomingQueueTracks(mediaState.queue) }
     var switchingProviderId by remember { mutableStateOf<String?>(null) }
     var switchStatusMsg by remember { mutableStateOf<String?>(null) }
     var isAppStarted by remember { mutableStateOf(true) }
@@ -241,6 +243,7 @@ fun HomeScreen() {
     LaunchedEffect(isLandscape) {
         if (isLandscape) {
             showFullScreenArtwork = false
+            showUpNext = false
             controlsVisible = true
             interactionTick++
         }
@@ -300,9 +303,10 @@ fun HomeScreen() {
         }
     }
 
-    // Back press closes full-screen artwork or settings before exiting app
-    BackHandler(enabled = showFullScreenArtwork || showSettings) {
+    // Back press closes sheets, full-screen artwork, or settings before exiting app
+    BackHandler(enabled = showUpNext || showFullScreenArtwork || showSettings) {
         when {
+            showUpNext -> showUpNext = false
             showSettings -> showSettings = false
             showFullScreenArtwork -> showFullScreenArtwork = false
         }
@@ -707,6 +711,13 @@ fun HomeScreen() {
                                         sharedTransitionScope = this@SharedTransitionLayout,
                                         animatedVisibilityScope = this@AnimatedContent,
                                     )
+
+                                    if (!mediaState.isEmpty) {
+                                        UpNextStrip(
+                                            upcoming = upcomingTracks,
+                                            onClick = { showUpNext = true },
+                                        )
+                                    }
 
                                     if (mediaState.isEmpty) {
                                         Box(
@@ -1220,6 +1231,17 @@ fun HomeScreen() {
                 onDismiss = {
                     if (switchingProviderId == null) showLyricsSwitch = false
                 },
+            )
+        }
+
+        if (showUpNext && !isLandscape && upcomingTracks.isNotEmpty()) {
+            UpNextSheet(
+                upcoming = upcomingTracks,
+                onSelectTrack = { track ->
+                    showUpNext = false
+                    MediaNotificationListener.skipToQueueItem(track.id)
+                },
+                onDismiss = { showUpNext = false },
             )
         }
     }

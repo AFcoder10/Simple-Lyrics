@@ -39,10 +39,9 @@ class MediaNotificationListener : NotificationListenerService() {
         private const val APPLE_MUSIC_PACKAGE = "com.apple.android.music"
         private const val SESSION_SWITCH_GRACE_MS = 2_000L
         private const val SEEK_POLL_INTERVAL_MS = 100L
-        private const val TRACK_START_POLL_INTERVAL_MS = 100L
-        private const val FAST_SYNC_POLL_INTERVAL_MS = 200L
-        private const val FAST_SYNC_WINDOW_MS = 4_000L
-        private const val SYNC_POLL_INTERVAL_MS = 500L
+        private const val PERIODIC_CHECK_MS = 2_000L
+        private const val TRACK_REPORT_FRESH_MS = 1_000L
+        private const val END_BUFFERING_MS = 2_000L
         private const val SEEK_CONFIRM_TIMEOUT_MS = 4_000L
         private const val SEEK_CONFIRM_TOLERANCE_MS = 750L
 
@@ -108,11 +107,35 @@ class MediaNotificationListener : NotificationListenerService() {
             )
         }
 
+        /**
+         * Reads the authoritative LyricClock position lock-free (zero Binder IPC, zero alloc).
+         * Direct match with spicylyrics/mobile's ExternalPlaybackViewModel.currentPositionMs().
+         */
+        fun currentPositionMs(): Long {
+            val svc = instance ?: return 0L
+            val pos = svc.lyricClock.positionAt(SystemClock.elapsedRealtime())
+            val dur = _mediaState.value.durationMs
+            return if (dur > 0L) pos.coerceIn(0L, dur) else pos.coerceAtLeast(0L)
+        }
+
+        /**
+         * Hard-resyncs LyricClock directly to the active MediaController's live PlaybackState.
+         * Returns true if the clock moved by >= LyricClock.MIN_MOVE_MS (15 ms).
+         */
+        fun resyncNow(): Boolean {
+            val svc = instance ?: return false
+            val ctrl = svc.activeController ?: return false
+            val st = ctrl.playbackState ?: return false
+            val outcome = svc.reconcileClock(st, force = true, snap = true) ?: return false
+            return abs(outcome.appliedMs) >= LyricClock.MIN_MOVE_MS
+        }
+
         fun forceRefreshState() {
             instance?.let { svc ->
                 svc.awaitingTrackReport = false
                 svc.pendingSeek = null
                 svc.mainHandler.removeCallbacks(svc.seekPollRunnable)
+                svc.activeController?.playbackState?.let { svc.reconcileClock(it, force = true, snap = true) }
                 svc.publishState()
             }
         }
@@ -174,23 +197,23 @@ class MediaNotificationListener : NotificationListenerService() {
     private var lastArtKey: String? = null
     private var cachedArt: Bitmap? = null
     private var lastBroadcastTime = 0L
-    private var lastBroadcastPos = -1L
+    private val lyricClock = LyricClock(SystemClock.elapsedRealtime())
+    private var endBufferingReport: LyricClock.Report? = null
+    private var lastReportAt = 0L
     private var lastReportedState: Int? = null
     private var lastReportedSpeed = 1f
     private var lastReportedTrackKey: String? = null
     private var awaitingTrackReport = false
-    private var trackChangedAtMs = Long.MIN_VALUE / 2
-    private var previousTrackPosMs = -1L
-    private var previousTrackTimeMs = 0L
+    private var lastBroadcastTime = 0L
+    private var lastBroadcastPos = -1L
     private var listenerRegistered = false
 
     private val sessionRecheck = Runnable {
         refreshSessions()
     }
 
-    // Lightweight drift heartbeat: reads only activeController.playbackState (no getActiveSessions,
-    // no artwork/queue work) every 500ms while playing so players that stay silent after buffering
-    // or starting a new track (e.g. Apple Music) never leave lyrics drifted.
+    // Simple spicylyrics/mobile heartbeat: checks the active controller every 2s while playing
+    // (100ms only during an active seek). Never fights LyricClock with rapid polling.
     private val syncPollRunnable = object : Runnable {
         override fun run() {
             val ctrl = activeController ?: return
@@ -199,46 +222,61 @@ class MediaNotificationListener : NotificationListenerService() {
                 return
             }
             if (pendingSeek == null) {
-                val now = SystemClock.elapsedRealtime()
-                val extrapolated = currentExtrapolatedPositionMs(st)
-                val stateChanged = st.state != lastReportedState
-                val drifted = if (extrapolated >= 0L && lastBroadcastPos >= 0L) {
-                    val elapsed = (now - lastBroadcastTime).coerceAtLeast(0L)
-                    val expected = if (lastReportedState == PlaybackState.STATE_PLAYING && lastReportedSpeed != 0f) {
-                        lastBroadcastPos + (elapsed * lastReportedSpeed).toLong()
-                    } else {
-                        lastBroadcastPos
-                    }
-                    val driftThreshold = if ((now - trackChangedAtMs) < FAST_SYNC_WINDOW_MS) 35L else 45L
-                    abs(extrapolated - expected) > driftThreshold
-                } else {
-                    false
-                }
-                if (stateChanged || drifted) {
+                val outcome = reconcileClock(st, force = false)
+                if (outcome != null && abs(outcome.appliedMs) >= LyricClock.MIN_MOVE_MS) {
                     publishState()
                 }
             }
-            val sinceSwitch = (SystemClock.elapsedRealtime() - trackChangedAtMs).coerceAtLeast(0L)
-            val nextInterval = when {
-                awaitingTrackReport && sinceSwitch < 1_500L -> TRACK_START_POLL_INTERVAL_MS
-                sinceSwitch < FAST_SYNC_WINDOW_MS -> FAST_SYNC_POLL_INTERVAL_MS
-                else -> SYNC_POLL_INTERVAL_MS
-            }
-            mainHandler.postDelayed(this, nextInterval)
+            mainHandler.postDelayed(this, PERIODIC_CHECK_MS)
         }
     }
 
     private fun updateSyncPolling(stateCode: Int?) {
         mainHandler.removeCallbacks(syncPollRunnable)
         if (stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING) {
-            val sinceSwitch = (SystemClock.elapsedRealtime() - trackChangedAtMs).coerceAtLeast(0L)
-            val interval = when {
-                awaitingTrackReport && sinceSwitch < 1_500L -> TRACK_START_POLL_INTERVAL_MS
-                sinceSwitch < FAST_SYNC_WINDOW_MS -> FAST_SYNC_POLL_INTERVAL_MS
-                else -> SYNC_POLL_INTERVAL_MS
-            }
-            mainHandler.postDelayed(syncPollRunnable, interval)
+            mainHandler.postDelayed(syncPollRunnable, PERIODIC_CHECK_MS)
         }
+    }
+
+    private fun reconcileClock(
+        playback: PlaybackState,
+        force: Boolean = false,
+        trackChanged: Boolean = false,
+        snap: Boolean = trackChanged,
+    ): LyricClock.Outcome? {
+        if (playback.position < 0L) return null
+        val playing = playback.state == PlaybackState.STATE_PLAYING
+        val speed = LyricClock.playingSpeed(playing, playback.playbackSpeed)
+        val relayed = activeController?.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+        val report = LyricClock.Report(
+            state = playback.state,
+            playing = playing,
+            positionMs = playback.position,
+            updatedAtMs = playback.lastPositionUpdateTime,
+            speed = speed,
+            relayed = relayed,
+        )
+        // Spotify reports STATE_BUFFERING at its end position ~1s before the next track starts.
+        // Keep the clock running there and ignore that report for the incoming track too.
+        val duration = (activeController?.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
+        if (!trackChanged && playback.state == PlaybackState.STATE_BUFFERING && lyricClock.isPlaying &&
+            duration > 0L && playback.position >= duration - END_BUFFERING_MS
+        ) {
+            endBufferingReport = report
+            return null
+        }
+        val fresh = lyricClock.isFresh(report) && report != endBufferingReport
+        val now = SystemClock.elapsedRealtime()
+        if (trackChanged && (report == endBufferingReport || (!fresh && now - lastReportAt > TRACK_REPORT_FRESH_MS))) {
+            lyricClock.startTrack(now, speed, playing)
+            awaitingTrackReport = true
+            return null
+        }
+        if (!force && !fresh) return null
+        val firstOfTrack = awaitingTrackReport && fresh
+        if (firstOfTrack) awaitingTrackReport = false
+        if (fresh) lastReportAt = now
+        return lyricClock.onReport(report, now, snap = snap || firstOfTrack)
     }
 
     private val seekPollRunnable = object : Runnable {
@@ -261,14 +299,15 @@ class MediaNotificationListener : NotificationListenerService() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
             val key = trackKeyOf(metadata)
             if (key != lastReportedTrackKey) {
-                val hadPlayingPrevTrack = lastReportedTrackKey != null && lastBroadcastPos > 2_000L
                 lastReportedTrackKey = key
-                previousTrackPosMs = if (hadPlayingPrevTrack) lastBroadcastPos else -1L
-                previousTrackTimeMs = if (hadPlayingPrevTrack) lastBroadcastTime else 0L
-                awaitingTrackReport = hadPlayingPrevTrack
-                trackChangedAtMs = SystemClock.elapsedRealtime()
                 pendingSeek = null
                 mainHandler.removeCallbacks(seekPollRunnable)
+                activeController?.playbackState?.let {
+                    reconcileClock(it, force = true, trackChanged = true, snap = true)
+                } ?: run {
+                    lyricClock.startTrack(SystemClock.elapsedRealtime(), 1f, false)
+                    awaitingTrackReport = true
+                }
                 publishState()
             }
         }
@@ -294,55 +333,14 @@ class MediaNotificationListener : NotificationListenerService() {
                 if (pos >= 0L && abs(pos - pending.targetMs) <= SEEK_CONFIRM_TOLERANCE_MS) {
                     pendingSeek = null
                     mainHandler.removeCallbacks(seekPollRunnable)
+                    reconcileClock(state, force = true, snap = true)
                 }
                 publishState()
                 return
             }
 
-            val now = SystemClock.elapsedRealtime()
-            val extrapolated = currentExtrapolatedPositionMs(state)
-
-            // During a track switch, publish so publishState()'s carryover guard can decide
-            // whether Apple Music is still emitting the OLD track's position (even with age=1ms!).
-            if (awaitingTrackReport) {
-                publishState()
-                return
-            }
-
-            val isExternalSeek = if (extrapolated >= 0L && lastBroadcastPos >= 0L) {
-                val elapsed = (now - lastBroadcastTime).coerceAtLeast(0L)
-                val expected = if (lastReportedState == PlaybackState.STATE_PLAYING && lastReportedSpeed != 0f) {
-                    lastBroadcastPos + (elapsed * lastReportedSpeed).toLong()
-                } else {
-                    lastBroadcastPos
-                }
-                abs(extrapolated - expected) > 150L
-            } else {
-                false
-            }
-
-            val inStartWindow = (now - trackChangedAtMs) < FAST_SYNC_WINDOW_MS
-            val isStartDrift = inStartWindow && if (extrapolated >= 0L && lastBroadcastPos >= 0L) {
-                val elapsed = (now - lastBroadcastTime).coerceAtLeast(0L)
-                val expected = if (lastReportedState == PlaybackState.STATE_PLAYING && lastReportedSpeed != 0f) {
-                    lastBroadcastPos + (elapsed * lastReportedSpeed).toLong()
-                } else {
-                    lastBroadcastPos
-                }
-                abs(extrapolated - expected) > 35L
-            } else {
-                false
-            }
-
-            // Throttle noisy player ticks (Apple Music fires 15+ oscillating callbacks in 350ms!).
-            if (state.state != lastReportedState ||
-                state.playbackSpeed != lastReportedSpeed ||
-                isExternalSeek ||
-                isStartDrift ||
-                (now - lastBroadcastTime) > 500L
-            ) {
-                publishState()
-            }
+            reconcileClock(state)
+            publishState()
         }
 
         override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) {
@@ -407,6 +405,10 @@ class MediaNotificationListener : NotificationListenerService() {
         activeController = null
         currentToken = null
         pendingSeek = null
+        endBufferingReport = null
+        awaitingTrackReport = false
+        lastReportAt = 0L
+        lyricClock.reset(SystemClock.elapsedRealtime())
         mainHandler.removeCallbacks(seekPollRunnable)
         mainHandler.removeCallbacks(syncPollRunnable)
         lastArtKey = null
@@ -532,6 +534,11 @@ class MediaNotificationListener : NotificationListenerService() {
             selected.registerCallback(sessionCallback, mainHandler)
             lastArtKey = null
             cachedArt = null
+            endBufferingReport = null
+            awaitingTrackReport = false
+            lastReportAt = 0L
+            lastReportedTrackKey = trackKeyOf(selected.metadata)
+            selected.playbackState?.let { reconcileClock(it, force = true, snap = true) }
             Log.d(TAG, "Attached session -> ${selected.packageName} state=${selected.playbackState?.state} actions=${selected.playbackState?.actions}")
         }
 
@@ -567,39 +574,17 @@ class MediaNotificationListener : NotificationListenerService() {
         val explicit = detectExplicitFlag(metadata, title, album)
         val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
 
-        val extrapolated = currentExtrapolatedPositionMs(playbackState)
         val nowElapsed = SystemClock.elapsedRealtime()
-        val reportAgeMs = playbackState?.lastPositionUpdateTime
-            ?.takeIf { it > 0L }
-            ?.let { nowElapsed - it }
-            ?: Long.MAX_VALUE
         val stateCode = playbackState?.state ?: lastReportedState
-        // Detect BOTH old-timestamp carryover AND Apple Music's live-timestamp (age=1ms) carryover
-        // where metadata switches to the next song ~75ms before PlaybackState resets to 0ms.
-        val sinceSwitch = (nowElapsed - trackChangedAtMs).coerceAtLeast(0L)
-        val elapsedSincePrev = if (previousTrackTimeMs > 0L) (nowElapsed - previousTrackTimeMs).coerceAtLeast(0L) else 0L
-        val expectedOldPos = if (previousTrackPosMs > 0L) previousTrackPosMs + elapsedSincePrev else -1L
-        val matchesOldTrack = previousTrackPosMs > 2_000L &&
-            extrapolated > 2_000L &&
-            expectedOldPos > 0L &&
-            abs(extrapolated - expectedOldPos) < 1_800L
-        val isStaleForNewTrack = awaitingTrackReport &&
-            sinceSwitch < 2_500L &&
-            stateCode != PlaybackState.STATE_BUFFERING &&
-            ((reportAgeMs > 1_000L && extrapolated > 2_000L) || matchesOldTrack)
-        var pos = if (isStaleForNewTrack) 0L else if (extrapolated >= 0L) extrapolated else 0L
-        if (awaitingTrackReport && !isStaleForNewTrack &&
-            (stateCode == PlaybackState.STATE_BUFFERING || pos in 0L..2_000L || sinceSwitch >= 2_500L)
-        ) {
-            awaitingTrackReport = false
-            previousTrackPosMs = -1L
+        if (playbackState != null && pendingSeek == null) {
+            reconcileClock(playbackState)
         }
-        val speed = playbackState?.playbackSpeed ?: 1f
-        val isAdvancing = !isStaleForNewTrack && stateCode == PlaybackState.STATE_PLAYING && speed != 0f
+        val rawClockPos = lyricClock.positionAt(nowElapsed)
+        var pos = if (duration > 0L) rawClockPos.coerceIn(0L, duration) else rawClockPos.coerceAtLeast(0L)
+        val speed = LyricClock.playingSpeed(lyricClock.isPlaying, playbackState?.playbackSpeed ?: 1f)
+        val isAdvancing = lyricClock.isPlaying
         val isPlaying = isAdvancing || stateCode == PlaybackState.STATE_BUFFERING
-        val sampleTimeMs = if (isStaleForNewTrack) 0L else nowElapsed
-
-        pos = if (duration > 0L) pos.coerceIn(0L, duration) else pos.coerceAtLeast(0L)
+        val sampleTimeMs = lyricClock.anchor.atMs
 
         lastReportedState = stateCode
         lastReportedSpeed = speed
@@ -821,10 +806,7 @@ class MediaNotificationListener : NotificationListenerService() {
 
     private fun performNext() {
         val active = ensureActiveController() ?: return
-        previousTrackPosMs = lastBroadcastPos
-        previousTrackTimeMs = lastBroadcastTime
         awaitingTrackReport = true
-        trackChangedAtMs = SystemClock.elapsedRealtime()
         updateSyncPolling(active.playbackState?.state ?: PlaybackState.STATE_PLAYING)
         if (active.packageName == APPLE_MUSIC_PACKAGE && sendAppleMusicNotificationAction(TransportKind.NEXT)) {
             scheduleControlSync()
@@ -841,11 +823,7 @@ class MediaNotificationListener : NotificationListenerService() {
 
     private fun performPrevious() {
         val active = ensureActiveController() ?: return
-        // Also covers restarting the same track at 0:00 where onMetadataChanged won't fire.
-        previousTrackPosMs = lastBroadcastPos
-        previousTrackTimeMs = lastBroadcastTime
         awaitingTrackReport = true
-        trackChangedAtMs = SystemClock.elapsedRealtime()
         updateSyncPolling(active.playbackState?.state ?: PlaybackState.STATE_PLAYING)
         if (active.packageName == APPLE_MUSIC_PACKAGE && sendAppleMusicNotificationAction(TransportKind.PREVIOUS)) {
             scheduleControlSync()
@@ -873,7 +851,9 @@ class MediaNotificationListener : NotificationListenerService() {
             return
         }
 
-        pendingSeek = PendingSeek(target, SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        lyricClock.seekTo(target, now)
+        pendingSeek = PendingSeek(target, now)
         mainHandler.removeCallbacks(seekPollRunnable)
         mainHandler.postDelayed(seekPollRunnable, SEEK_POLL_INTERVAL_MS)
 

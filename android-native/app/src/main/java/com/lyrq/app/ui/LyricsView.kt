@@ -299,7 +299,6 @@ fun LyricsView(
     wordToWordHapticsEnabled: Boolean = true,
     onSeekMs: (Long) -> Unit,
     onLyricsInteraction: () -> Unit,
-    onActiveLineChanged: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (isLoading) {
@@ -389,14 +388,6 @@ fun LyricsView(
     }
     val visualFocusIndex = scrollFocusIndex
     val scrollFocusIndexState = rememberUpdatedState(scrollFocusIndex)
-    val currentOnActiveLineChanged by rememberUpdatedState(onActiveLineChanged)
-    var lastNotifiedActiveLine by remember(trackKey) { mutableIntStateOf(-1) }
-    LaunchedEffect(trackKey, scrollFocusIndex) {
-        if (scrollFocusIndex >= 0 && scrollFocusIndex != lastNotifiedActiveLine) {
-            lastNotifiedActiveLine = scrollFocusIndex
-            currentOnActiveLineChanged?.invoke()
-        }
-    }
     val autoScrollActiveState = rememberUpdatedState(autoScrollActive)
 
     // Trigger musical word-to-word haptics via LaunchedEffect (never as a LazyColumn composition side-effect).

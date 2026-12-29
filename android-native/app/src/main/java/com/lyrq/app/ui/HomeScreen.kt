@@ -102,7 +102,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lyrq.app.core.LyricsData
 import com.lyrq.app.core.MediaNotificationListener
 import com.lyrq.app.core.MediaState
-import com.lyrq.app.core.PlaybackClock
 import com.lyrq.app.core.QueueTrack
 import com.lyrq.app.core.extractVibrantAccent
 import com.lyrq.app.data.ArtworkRepository
@@ -153,11 +152,10 @@ fun HomeScreen() {
     val hapticIntensity by SettingsStore.hapticIntensity.collectAsStateWithLifecycle()
     val wordToWordHaptics by SettingsStore.wordToWordHapticsEnabled.collectAsStateWithLifecycle()
 
-    val clock = remember { PlaybackClock() }
     var visualPosMs by remember { mutableLongStateOf(0L) }
+    var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
     var useLyricsOffset by remember { mutableStateOf(true) }
     var lastResyncAtMs by remember { mutableLongStateOf(0L) }
-    var lastLineSyncAtMs by remember { mutableLongStateOf(0L) }
 
     var lyricsData by remember { mutableStateOf<LyricsData?>(null) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -338,30 +336,12 @@ fun HomeScreen() {
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     isAppStarted = true
-                    val live = MediaNotificationListener.readLivePosition()
-                    if (live != null && kotlin.math.abs(live.positionMs - clock.positionMs) > 35L) {
-                        clock.forceSnap(
-                            positionMs = live.positionMs,
-                            isPlaying = live.isAdvancing,
-                            durationMs = live.durationMs,
-                            playbackRate = live.playbackRate,
-                            sampleTimeMs = live.sampleTimeMs,
-                        )
-                    }
-                    visualPosMs = clock.positionMs
+                    MediaNotificationListener.resyncNow()
+                    visualPosMs = MediaNotificationListener.currentPositionMs()
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    val live = MediaNotificationListener.readLivePosition()
-                    if (live != null && kotlin.math.abs(live.positionMs - clock.positionMs) > 35L) {
-                        clock.forceSnap(
-                            positionMs = live.positionMs,
-                            isPlaying = live.isAdvancing,
-                            durationMs = live.durationMs,
-                            playbackRate = live.playbackRate,
-                            sampleTimeMs = live.sampleTimeMs,
-                        )
-                        visualPosMs = clock.positionMs
-                    }
+                    MediaNotificationListener.resyncNow()
+                    visualPosMs = MediaNotificationListener.currentPositionMs()
                     MediaNotificationListener.refreshState()
                 }
                 Lifecycle.Event.ON_PAUSE -> {
@@ -377,20 +357,11 @@ fun HomeScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Sync PlaybackClock ONLY when authoritative playback timing/track fields change.
-    // Ignores async album-art and queue updates so stale positionMs never yanks the clock back.
-    LaunchedEffect(
-        mediaState.isEmpty,
-        mediaState.trackKey,
-        mediaState.positionMs,
-        mediaState.positionUpdatedAtMs,
-        mediaState.isAdvancing,
-        mediaState.playbackRate,
-        mediaState.durationMs,
-    ) {
+    // Track-change state resets; authoritative timing lives inside MediaNotificationListener's LyricClock.
+    LaunchedEffect(mediaState.isEmpty, mediaState.trackKey) {
         if (mediaState.isEmpty) {
-            clock.reset()
             visualPosMs = 0L
+            seekPreviewMs = null
             lyricsData = null
             lyricsError = null
             lyricsLoading = false
@@ -409,57 +380,23 @@ fun HomeScreen() {
 
         if (songChanged) {
             useLyricsOffset = true
-            // Always keep previous artwork visible until the new track's cover finishes loading
-            // for one seamless previous -> next crossfade (no black flash, no double fade).
             tallArtworkUrl = null
             squareArtworkUrl = null
             canvasArtworkUrl = null
         }
-
-        clock.sync(
-            positionMs = mediaState.positionMs,
-            isPlaying = mediaState.isAdvancing,
-            durationMs = mediaState.durationMs,
-            playbackRate = mediaState.playbackRate,
-            songChanged = songChanged,
-            sampleTimeMs = mediaState.positionUpdatedAtMs,
-        )
-        visualPosMs = clock.positionMs
+        visualPosMs = MediaNotificationListener.currentPositionMs()
     }
 
-    // Frame-synced clock ticker for silky 60/120fps karaoke highlighting (paused when backgrounded).
+    // Frame-synced read of spicylyrics/mobile LyricClock (lock-free, zero Binder IPC, zero drift wars).
     LaunchedEffect(mediaState.isAdvancing, mediaState.isEmpty, isAppStarted) {
         if (mediaState.isEmpty || !isAppStarted) return@LaunchedEffect
         if (!mediaState.isAdvancing) {
-            visualPosMs = clock.positionMs
+            visualPosMs = seekPreviewMs ?: MediaNotificationListener.currentPositionMs()
             return@LaunchedEffect
         }
         while (true) {
             withFrameNanos {
-                visualPosMs = clock.positionMs
-            }
-        }
-    }
-
-    // 5-second start-of-track watchdog: polls live MediaController position directly every 250ms
-    // right after each song change (or app resume) so lyrics lock to the exact audio start millisecond.
-    LaunchedEffect(mediaState.trackKey, isAppStarted) {
-        if (mediaState.isEmpty || !isAppStarted || !hasStableIdentity(mediaState)) return@LaunchedEffect
-        var prevAdvancing = mediaState.isAdvancing
-        repeat(20) {
-            delay(250L)
-            val live = MediaNotificationListener.readLivePosition() ?: return@repeat
-            val drift = kotlin.math.abs(live.positionMs - clock.positionMs)
-            if (drift > 25L || live.isAdvancing != prevAdvancing) {
-                prevAdvancing = live.isAdvancing
-                clock.forceSnap(
-                    positionMs = live.positionMs,
-                    isPlaying = live.isAdvancing,
-                    durationMs = live.durationMs,
-                    playbackRate = live.playbackRate,
-                    sampleTimeMs = live.sampleTimeMs,
-                )
-                visualPosMs = clock.positionMs
+                visualPosMs = seekPreviewMs ?: MediaNotificationListener.currentPositionMs()
             }
         }
     }
@@ -599,28 +536,18 @@ fun HomeScreen() {
     val uiAccent = if (adaptiveAccentEnabled) artworkAccent else null
 
     val handlePlayPause = {
-        if (mediaState.isAdvancing) {
-            // Freeze immediately on pause so lyrics stop right on beat.
-            clock.setAdvancing(false)
-            visualPosMs = clock.positionMs
-        }
         MediaNotificationListener.togglePlayPause()
     }
     val handleNext = { MediaNotificationListener.next() }
     val handlePrevious = { MediaNotificationListener.previous() }
-    val handleSeekPreviewStart = { clock.beginPreview() }
+    val handleSeekPreviewStart = { seekPreviewMs = MediaNotificationListener.currentPositionMs() }
     val handleSeekPreview: (Long) -> Unit = { ms ->
-        clock.updatePreview(ms)
-        visualPosMs = clock.positionMs
+        seekPreviewMs = ms
+        visualPosMs = ms
     }
     val handleSeekCommit: (Long) -> Unit = { ms ->
-        if (clock.isPreviewing) {
-            clock.updatePreview(ms)
-            clock.endPreview()
-        } else {
-            clock.beginSeek(ms)
-        }
-        visualPosMs = clock.positionMs
+        seekPreviewMs = null
+        visualPosMs = ms
         MediaNotificationListener.seekTo(ms)
     }
 
@@ -690,42 +617,10 @@ fun HomeScreen() {
         if (nowMs - lastResyncAtMs < 400L) {
             false
         } else {
-            val live = MediaNotificationListener.readLivePosition()
-            if (live == null || kotlin.math.abs(live.positionMs - clock.positionMs) < 60L) {
-                false
-            } else {
-                lastResyncAtMs = nowMs
-                clock.forceSnap(
-                    positionMs = live.positionMs,
-                    isPlaying = live.isAdvancing,
-                    durationMs = live.durationMs,
-                    playbackRate = live.playbackRate,
-                    sampleTimeMs = live.sampleTimeMs,
-                )
-                visualPosMs = clock.positionMs
-                true
-            }
-        }
-    }
-
-    val handleLineSyncCheck: () -> Unit = {
-        val nowMs = android.os.SystemClock.elapsedRealtime()
-        if (nowMs - lastLineSyncAtMs >= 200L) {
-            lastLineSyncAtMs = nowMs
-            val live = MediaNotificationListener.readLivePosition()
-            if (live != null && live.isAdvancing) {
-                val adjusted = clock.smoothAlignIfDrifted(
-                    positionMs = live.positionMs,
-                    isPlaying = true,
-                    durationMs = live.durationMs,
-                    playbackRate = live.playbackRate,
-                    sampleTimeMs = live.sampleTimeMs,
-                    toleranceMs = 10L,
-                )
-                if (adjusted) {
-                    visualPosMs = clock.positionMs
-                }
-            }
+            lastResyncAtMs = nowMs
+            val moved = MediaNotificationListener.resyncNow()
+            visualPosMs = MediaNotificationListener.currentPositionMs()
+            moved
         }
     }
 
@@ -908,8 +803,7 @@ fun HomeScreen() {
                                                 wordToWordHapticsEnabled = wordToWordHaptics,
                                                 onSeekMs = { target ->
                                                     registerInteraction()
-                                                    clock.beginSeek(target)
-                                                    visualPosMs = clock.positionMs
+                                                    visualPosMs = target
                                                     MediaNotificationListener.seekTo(target)
                                                     scope.launch {
                                                         delay(250L)
@@ -919,7 +813,6 @@ fun HomeScreen() {
                                                 onLyricsInteraction = {
                                                     useLyricsOffset = false
                                                 },
-                                                onActiveLineChanged = handleLineSyncCheck,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
 
@@ -1119,8 +1012,7 @@ fun HomeScreen() {
                             hapticIntensity = hapticIntensity,
                             wordToWordHapticsEnabled = wordToWordHaptics,
                             onSeekMs = { target ->
-                                clock.beginSeek(target)
-                                visualPosMs = clock.positionMs
+                                visualPosMs = target
                                 MediaNotificationListener.seekTo(target)
                                 scope.launch {
                                     delay(250L)
@@ -1130,7 +1022,6 @@ fun HomeScreen() {
                             onLyricsInteraction = {
                                 useLyricsOffset = false
                             },
-                            onActiveLineChanged = handleLineSyncCheck,
                             modifier = Modifier
                                 .weight(0.58f)
                                 .fillMaxHeight()

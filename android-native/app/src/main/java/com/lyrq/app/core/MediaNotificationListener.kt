@@ -40,6 +40,8 @@ class MediaNotificationListener : NotificationListenerService() {
         private const val SESSION_SWITCH_GRACE_MS = 2_000L
         private const val SEEK_POLL_INTERVAL_MS = 100L
         private const val TRACK_START_POLL_INTERVAL_MS = 100L
+        private const val FAST_SYNC_POLL_INTERVAL_MS = 200L
+        private const val FAST_SYNC_WINDOW_MS = 4_000L
         private const val SYNC_POLL_INTERVAL_MS = 500L
         private const val SEEK_CONFIRM_TIMEOUT_MS = 4_000L
         private const val SEEK_CONFIRM_TOLERANCE_MS = 750L
@@ -207,7 +209,8 @@ class MediaNotificationListener : NotificationListenerService() {
                     } else {
                         lastBroadcastPos
                     }
-                    abs(extrapolated - expected) > 45L
+                    val driftThreshold = if ((now - trackChangedAtMs) < FAST_SYNC_WINDOW_MS) 35L else 45L
+                    abs(extrapolated - expected) > driftThreshold
                 } else {
                     false
                 }
@@ -215,17 +218,24 @@ class MediaNotificationListener : NotificationListenerService() {
                     publishState()
                 }
             }
-            mainHandler.postDelayed(this, SYNC_POLL_INTERVAL_MS)
+            val sinceSwitch = (SystemClock.elapsedRealtime() - trackChangedAtMs).coerceAtLeast(0L)
+            val nextInterval = when {
+                awaitingTrackReport && sinceSwitch < 1_500L -> TRACK_START_POLL_INTERVAL_MS
+                sinceSwitch < FAST_SYNC_WINDOW_MS -> FAST_SYNC_POLL_INTERVAL_MS
+                else -> SYNC_POLL_INTERVAL_MS
+            }
+            mainHandler.postDelayed(this, nextInterval)
         }
     }
 
     private fun updateSyncPolling(stateCode: Int?) {
         mainHandler.removeCallbacks(syncPollRunnable)
         if (stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING) {
-            val interval = if (awaitingTrackReport && (SystemClock.elapsedRealtime() - trackChangedAtMs) < 1_500L) {
-                TRACK_START_POLL_INTERVAL_MS
-            } else {
-                SYNC_POLL_INTERVAL_MS
+            val sinceSwitch = (SystemClock.elapsedRealtime() - trackChangedAtMs).coerceAtLeast(0L)
+            val interval = when {
+                awaitingTrackReport && sinceSwitch < 1_500L -> TRACK_START_POLL_INTERVAL_MS
+                sinceSwitch < FAST_SYNC_WINDOW_MS -> FAST_SYNC_POLL_INTERVAL_MS
+                else -> SYNC_POLL_INTERVAL_MS
             }
             mainHandler.postDelayed(syncPollRunnable, interval)
         }
@@ -251,10 +261,11 @@ class MediaNotificationListener : NotificationListenerService() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
             val key = trackKeyOf(metadata)
             if (key != lastReportedTrackKey) {
+                val hadPlayingPrevTrack = lastReportedTrackKey != null && lastBroadcastPos > 2_000L
                 lastReportedTrackKey = key
-                previousTrackPosMs = lastBroadcastPos
-                previousTrackTimeMs = lastBroadcastTime
-                awaitingTrackReport = true
+                previousTrackPosMs = if (hadPlayingPrevTrack) lastBroadcastPos else -1L
+                previousTrackTimeMs = if (hadPlayingPrevTrack) lastBroadcastTime else 0L
+                awaitingTrackReport = hadPlayingPrevTrack
                 trackChangedAtMs = SystemClock.elapsedRealtime()
                 pendingSeek = null
                 mainHandler.removeCallbacks(seekPollRunnable)
@@ -310,10 +321,24 @@ class MediaNotificationListener : NotificationListenerService() {
                 false
             }
 
+            val inStartWindow = (now - trackChangedAtMs) < FAST_SYNC_WINDOW_MS
+            val isStartDrift = inStartWindow && if (extrapolated >= 0L && lastBroadcastPos >= 0L) {
+                val elapsed = (now - lastBroadcastTime).coerceAtLeast(0L)
+                val expected = if (lastReportedState == PlaybackState.STATE_PLAYING && lastReportedSpeed != 0f) {
+                    lastBroadcastPos + (elapsed * lastReportedSpeed).toLong()
+                } else {
+                    lastBroadcastPos
+                }
+                abs(extrapolated - expected) > 35L
+            } else {
+                false
+            }
+
             // Throttle noisy player ticks (Apple Music fires 15+ oscillating callbacks in 350ms!).
             if (state.state != lastReportedState ||
                 state.playbackSpeed != lastReportedSpeed ||
                 isExternalSeek ||
+                isStartDrift ||
                 (now - lastBroadcastTime) > 500L
             ) {
                 publishState()

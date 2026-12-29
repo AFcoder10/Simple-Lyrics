@@ -332,9 +332,30 @@ fun HomeScreen() {
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     isAppStarted = true
+                    val live = MediaNotificationListener.readLivePosition()
+                    if (live != null && kotlin.math.abs(live.positionMs - clock.positionMs) > 35L) {
+                        clock.forceSnap(
+                            positionMs = live.positionMs,
+                            isPlaying = live.isAdvancing,
+                            durationMs = live.durationMs,
+                            playbackRate = live.playbackRate,
+                            sampleTimeMs = live.sampleTimeMs,
+                        )
+                    }
                     visualPosMs = clock.positionMs
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    val live = MediaNotificationListener.readLivePosition()
+                    if (live != null && kotlin.math.abs(live.positionMs - clock.positionMs) > 35L) {
+                        clock.forceSnap(
+                            positionMs = live.positionMs,
+                            isPlaying = live.isAdvancing,
+                            durationMs = live.durationMs,
+                            playbackRate = live.playbackRate,
+                            sampleTimeMs = live.sampleTimeMs,
+                        )
+                        visualPosMs = clock.positionMs
+                    }
                     MediaNotificationListener.refreshState()
                 }
                 Lifecycle.Event.ON_PAUSE -> {

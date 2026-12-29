@@ -14,13 +14,15 @@ class PlaybackClock(
     companion object {
         private const val SEEK_HOLD_US = 1_200_000L
         private const val TRANSPORT_HOLD_US = 600_000L
+        private const val HARD_SYNC_WINDOW_US = 4_000_000L
+        private const val HARD_SYNC_TOLERANCE_US = 35_000L
         private const val SEEK_REDIRECT_VOTES = 1
         private const val SEEK_CONFIRM_TOLERANCE_US = 800_000L
-        private const val NOISE_TOLERANCE_US = 80_000L
-        private const val SOFT_CORRECT_TOLERANCE_US = 350_000L
-        private const val SOFT_CORRECT_GAIN = 0.20
+        private const val NOISE_TOLERANCE_US = 40_000L
+        private const val SOFT_CORRECT_TOLERANCE_US = 180_000L
+        private const val SOFT_CORRECT_GAIN = 0.45
         private const val PAUSED_SEEK_TOLERANCE_US = 100_000L
-        private const val RESUME_LAG_TOLERANCE_US = 80_000L
+        private const val RESUME_LAG_TOLERANCE_US = 35_000L
     }
 
     private var positionUs = 0L
@@ -40,6 +42,7 @@ class PlaybackClock(
 
     private var wantedAdvancing: Boolean? = null
     private var transportExpiresUs = 0L
+    private var hardSyncUntilUs = 0L
 
     private val nowUs: Long
         get() = nowUsProvider?.invoke() ?: (System.nanoTime() / 1_000L)
@@ -84,6 +87,7 @@ class PlaybackClock(
             rate = if (playbackRate > 0f && isPlaying) playbackRate else 1f
             lastNativePosUs = if (sampleTimeMs > 0L) nativeUs else null
             lastSampleTimeMs = sampleTimeMs
+            hardSyncUntilUs = nowUs + HARD_SYNC_WINDOW_US
             return
         }
 
@@ -209,6 +213,7 @@ class PlaybackClock(
     private fun applyResumeSample(nativeUs: Long, derivedUs: Long) {
         // Always allow both forward and backward snap on resume so play/pause
         // audio buffer rewind or Bluetooth latency never leaves lyrics drifted.
+        hardSyncUntilUs = nowUs + HARD_SYNC_WINDOW_US
         if (derivedUs > 0L && abs(nativeUs - derivedUs) <= RESUME_LAG_TOLERANCE_US) return
         positionUs = nativeUs
         anchorUs = nowUs
@@ -217,9 +222,13 @@ class PlaybackClock(
     private fun applyPlayingSample(nativeUs: Long, derivedUs: Long) {
         val errorUs = nativeUs - derivedUs
         val absErr = abs(errorUs)
+        if (nowUs < hardSyncUntilUs) {
+            if (absErr <= HARD_SYNC_TOLERANCE_US) return
+            positionUs = nativeUs
+            anchorUs = nowUs
+            return
+        }
         if (absErr <= NOISE_TOLERANCE_US) return
-        // Ignore small backward wobbles (<150ms) during steady playback so active words never jitter backward.
-        if (errorUs < 0L && absErr < 150_000L) return
 
         positionUs = if (absErr <= SOFT_CORRECT_TOLERANCE_US) {
             derivedUs + (errorUs * SOFT_CORRECT_GAIN).roundToLong()
@@ -286,6 +295,7 @@ class PlaybackClock(
         rate = if (playbackRate > 0f && isPlaying) playbackRate else 1f
         lastNativePosUs = if (sampleTimeMs > 0L) nativeUs else null
         lastSampleTimeMs = sampleTimeMs
+        hardSyncUntilUs = nowUs + HARD_SYNC_WINDOW_US
     }
 
     fun reset() {
@@ -300,6 +310,7 @@ class PlaybackClock(
         previewPosUs = 0L
         wantedAdvancing = null
         transportExpiresUs = 0L
+        hardSyncUntilUs = 0L
         clearSeek()
     }
 }

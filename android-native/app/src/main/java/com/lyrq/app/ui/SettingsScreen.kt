@@ -3,6 +3,8 @@ package com.lyrq.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -105,9 +107,13 @@ private enum class SettingsPage(val title: String) {
     Appearance("Appearance"),
     Background("Background Style"),
     MotionArtwork("Motion Artwork"),
+    Immersive("Effects & Motion"),
+    Bloom("Color Bloom"),
     Lyrics("Lyrics"),
+    TimingSync("Timing & Sync"),
+    LyricsSources("Lyrics Sources"),
     Haptics("Haptics"),
-    Immersive("Immersive Effects"),
+    DisplayPerf("Display & Performance"),
     Storage("Storage & Cache"),
     CacheBrowser("Cached Songs"),
 }
@@ -147,8 +153,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 onBack()
                 SettingsPage.Main
             }
-            SettingsPage.Background -> SettingsPage.Appearance
-            SettingsPage.MotionArtwork -> SettingsPage.Appearance
+            SettingsPage.Background, SettingsPage.MotionArtwork -> SettingsPage.Appearance
+            SettingsPage.Bloom -> SettingsPage.Immersive
+            SettingsPage.TimingSync, SettingsPage.LyricsSources -> SettingsPage.Lyrics
             SettingsPage.CacheBrowser -> SettingsPage.Storage
             else -> SettingsPage.Main
         }
@@ -188,9 +195,18 @@ fun SettingsScreen(onBack: () -> Unit) {
                 )
                 SettingsPage.Background -> BackgroundSettingsPage()
                 SettingsPage.MotionArtwork -> MotionArtworkSettingsPage()
-                SettingsPage.Lyrics -> LyricsSettingsPage()
+                SettingsPage.Immersive -> ImmersiveSettingsPage(
+                    onOpenBloom = { page = SettingsPage.Bloom },
+                )
+                SettingsPage.Bloom -> BloomSettingsPage()
+                SettingsPage.Lyrics -> LyricsSettingsPage(
+                    onOpenTimingSync = { page = SettingsPage.TimingSync },
+                    onOpenSources = { page = SettingsPage.LyricsSources },
+                )
+                SettingsPage.TimingSync -> TimingSyncSettingsPage()
+                SettingsPage.LyricsSources -> LyricsSourcesSettingsPage()
                 SettingsPage.Haptics -> HapticsSettingsPage()
-                SettingsPage.Immersive -> ImmersiveSettingsPage()
+                SettingsPage.DisplayPerf -> DisplayPerformanceSettingsPage()
                 SettingsPage.Storage -> StorageSettingsPage(
                     onOpenCacheBrowser = { page = SettingsPage.CacheBrowser },
                 )
@@ -267,26 +283,26 @@ private fun SettingsMainPage(onNavigate: (SettingsPage) -> Unit) {
         SettingsCardGroup {
             SettingsNavRow(
                 title = "Appearance",
-                subtitle = bgStyle.label(),
+                subtitle = "${bgStyle.label()} · Artwork & accent",
                 icon = BadgeIcon.Palette,
                 iconColor = AccentPurple,
                 onClick = { onNavigate(SettingsPage.Appearance) },
             )
             GroupDivider()
             SettingsNavRow(
-                title = "Lyrics",
-                subtitle = "Font size, timing offset, and romanization",
-                icon = BadgeIcon.Lyrics,
-                iconColor = AccentPink,
-                onClick = { onNavigate(SettingsPage.Lyrics) },
-            )
-            GroupDivider()
-            SettingsNavRow(
-                title = "Immersive Effects",
-                subtitle = "3D parallax and motion response",
+                title = "Effects & Motion",
+                subtitle = "Color Bloom, 3D parallax & Up Next",
                 icon = BadgeIcon.Motion,
                 iconColor = AccentCyan,
                 onClick = { onNavigate(SettingsPage.Immersive) },
+            )
+            GroupDivider()
+            SettingsNavRow(
+                title = "Lyrics",
+                subtitle = "Display, timing sync & sources",
+                icon = BadgeIcon.Lyrics,
+                iconColor = AccentPink,
+                onClick = { onNavigate(SettingsPage.Lyrics) },
             )
             GroupDivider()
             SettingsNavRow(
@@ -300,6 +316,14 @@ private fun SettingsMainPage(onNavigate: (SettingsPage) -> Unit) {
 
         SettingsSectionHeader("System")
         SettingsCardGroup {
+            SettingsNavRow(
+                title = "Display & Performance",
+                subtitle = "Keep awake & battery saver mode",
+                icon = BadgeIcon.Bolt,
+                iconColor = AccentAmber,
+                onClick = { onNavigate(SettingsPage.DisplayPerf) },
+            )
+            GroupDivider()
             SettingsNavRow(
                 title = "Storage & Cache",
                 subtitle = "Manage saved lyrics and artwork",
@@ -331,11 +355,7 @@ private fun AppearanceSettingsPage(
     val bgStyle by SettingsStore.backgroundStyle.collectAsState()
     val motionSource by SettingsStore.motionArtworkSource.collectAsState()
     val showBgFullScreen by SettingsStore.showBackgroundInFullScreenArtwork.collectAsState()
-    val upNextEnabled by SettingsStore.upNextEnabled.collectAsState()
     val adaptiveAccent by SettingsStore.adaptiveAccentEnabled.collectAsState()
-    val colorBloom by SettingsStore.colorBloomEnabled.collectAsState()
-    val colorBloomIntensity by SettingsStore.colorBloomIntensity.collectAsState()
-    val perfMode by SettingsStore.performanceModeEnabled.collectAsState()
 
     Column(
         modifier = Modifier
@@ -373,56 +393,12 @@ private fun AppearanceSettingsPage(
             )
             GroupDivider()
             SettingsToggleRow(
-                title = "Up Next Preview",
-                subtitle = "Show upcoming track during the last 15 seconds",
-                icon = BadgeIcon.Sparkle,
-                iconColor = AccentTeal,
-                checked = upNextEnabled,
-                onCheckedChange = SettingsStore::setUpNextEnabled,
-            )
-            GroupDivider()
-            SettingsToggleRow(
                 title = "Adaptive Artwork Accent",
                 subtitle = "Subtly tint progress bar, countdown dots & Up Next",
                 icon = BadgeIcon.Palette,
                 iconColor = AccentPurple,
                 checked = adaptiveAccent,
                 onCheckedChange = SettingsStore::setAdaptiveAccentEnabled,
-            )
-            GroupDivider()
-            SettingsToggleRow(
-                title = "Song-Change Color Bloom",
-                subtitle = "Soft radial color wash when a new song starts",
-                icon = BadgeIcon.Motion,
-                iconColor = AccentPink,
-                checked = colorBloom,
-                onCheckedChange = SettingsStore::setColorBloomEnabled,
-            )
-            AnimatedVisibility(visible = colorBloom) {
-                Column {
-                    GroupDivider()
-                    SettingsSliderRow(
-                        label = "Bloom Intensity",
-                        icon = BadgeIcon.Sparkle,
-                        iconColor = AccentPink,
-                        value = colorBloomIntensity,
-                        valueRange = 0.20f..1.0f,
-                        formattedValue = "${(colorBloomIntensity * 100f).roundToInt()}%",
-                        onValueChange = SettingsStore::setColorBloomIntensity,
-                    )
-                }
-            }
-        }
-
-        SettingsSectionHeader("Performance")
-        SettingsCardGroup {
-            SettingsToggleRow(
-                title = "Performance Mode",
-                subtitle = "Use static backdrop & simplify fades to save battery",
-                icon = BadgeIcon.Bolt,
-                iconColor = AccentAmber,
-                checked = perfMode,
-                onCheckedChange = SettingsStore::setPerformanceModeEnabled,
             )
         }
         Spacer(Modifier.height(24.dp))
@@ -555,13 +531,17 @@ private fun BackgroundSettingsPage() {
 }
 
 @Composable
-private fun LyricsSettingsPage() {
+private fun LyricsSettingsPage(
+    onOpenTimingSync: () -> Unit,
+    onOpenSources: () -> Unit,
+) {
     val fontSize by SettingsStore.lyricsFontSize.collectAsState()
     val offsetMs by SettingsStore.lyricsOffsetMs.collectAsState()
     val activeOutput by SettingsStore.activeAudioOutputLabel.collectAsState()
     val romanization by SettingsStore.romanizationEnabled.collectAsState()
-
-    val clampedOffset = offsetMs.coerceIn(-1000, 1000)
+    val providerOrder by SettingsStore.providerOrder.collectAsState()
+    val disabledProviders by SettingsStore.disabledProviders.collectAsState()
+    val enabledCount = providerOrder.count { it !in disabledProviders }
     val offsetLabel = if (offsetMs > 0) "+$offsetMs ms" else "$offsetMs ms"
 
     Column(
@@ -631,7 +611,44 @@ private fun LyricsSettingsPage() {
             )
         }
 
-        SettingsSectionHeader("Timing Synchronization")
+        SettingsSectionHeader("Sync & Sources")
+        SettingsCardGroup {
+            SettingsNavRow(
+                title = "Timing & Sync",
+                subtitle = "Saved automatically for $activeOutput",
+                icon = BadgeIcon.Speed,
+                iconColor = AccentAmber,
+                trailingText = offsetLabel,
+                onClick = onOpenTimingSync,
+            )
+            GroupDivider()
+            SettingsNavRow(
+                title = "Lyrics Sources",
+                subtitle = "$enabledCount of ${providerOrder.size} sources enabled",
+                icon = BadgeIcon.Layers,
+                iconColor = AccentPurple,
+                onClick = onOpenSources,
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun TimingSyncSettingsPage() {
+    val offsetMs by SettingsStore.lyricsOffsetMs.collectAsState()
+    val activeOutput by SettingsStore.activeAudioOutputLabel.collectAsState()
+    val clampedOffset = offsetMs.coerceIn(-1000, 1000)
+    val offsetLabel = if (offsetMs > 0) "+$offsetMs ms" else "$offsetMs ms"
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+    ) {
+        SettingsSectionHeader("Per-Device Timing Offset")
         Text(
             text = "Saved automatically for $activeOutput",
             fontFamily = InterFont,
@@ -646,7 +663,7 @@ private fun LyricsSettingsPage() {
                 iconColor = AccentAmber,
                 value = clampedOffset.toFloat(),
                 valueRange = -1000f..1000f,
-                steps = 39, // 40 intervals of 50ms
+                steps = 39,
                 badgeWidth = 76.dp,
                 formattedValue = offsetLabel,
                 onValueChange = { raw ->
@@ -665,9 +682,22 @@ private fun LyricsSettingsPage() {
                 onClick = { SettingsStore.setLyricsOffsetMs(0) },
             )
         }
+        SettingsInfoNote(
+            "Lyrq automatically remembers a separate timing offset for Bluetooth devices, USB audio, wired headphones, and your phone speaker.",
+        )
+        Spacer(Modifier.height(24.dp))
+    }
+}
 
+@Composable
+private fun LyricsSourcesSettingsPage() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+    ) {
         LyricsSourcesSection()
-
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -881,10 +911,11 @@ private fun HapticsSettingsPage() {
 }
 
 @Composable
-private fun ImmersiveSettingsPage() {
+private fun ImmersiveSettingsPage(onOpenBloom: () -> Unit) {
     val enabled by SettingsStore.parallaxEnabled.collectAsState()
     val strength by SettingsStore.parallaxStrength.collectAsState()
-    val keepScreenOn by SettingsStore.keepScreenOnEnabled.collectAsState()
+    val colorBloom by SettingsStore.colorBloomEnabled.collectAsState()
+    val upNextEnabled by SettingsStore.upNextEnabled.collectAsState()
     val perfMode by SettingsStore.performanceModeEnabled.collectAsState()
 
     val strengthLabel = when {
@@ -899,6 +930,27 @@ private fun ImmersiveSettingsPage() {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 6.dp),
     ) {
+        SettingsSectionHeader("Transitions & Highlights")
+        SettingsCardGroup {
+            SettingsNavRow(
+                title = "Color Bloom",
+                subtitle = "Radial color wash when a new song starts",
+                icon = BadgeIcon.Sparkle,
+                iconColor = AccentPink,
+                trailingText = if (colorBloom) "On" else "Off",
+                onClick = onOpenBloom,
+            )
+            GroupDivider()
+            SettingsToggleRow(
+                title = "Up Next Preview",
+                subtitle = "Show upcoming track during the last 15 seconds",
+                icon = BadgeIcon.AnimatedArt,
+                iconColor = AccentTeal,
+                checked = upNextEnabled,
+                onCheckedChange = SettingsStore::setUpNextEnabled,
+            )
+        }
+
         SettingsSectionHeader("Motion & Depth")
         SettingsCardGroup {
             SettingsToggleRow(
@@ -933,12 +985,145 @@ private fun ImmersiveSettingsPage() {
 
         SettingsInfoNote(
             if (perfMode) {
-                "Paused while Performance Mode is enabled in Appearance."
+                "Effects are paused while Performance Mode is enabled in Display & Performance."
             } else {
                 "Tilts the lyrics plane gently in 3D space using your device's motion sensors."
             },
         )
+        Spacer(Modifier.height(24.dp))
+    }
+}
 
+@Composable
+private fun BloomSettingsPage() {
+    val enabled by SettingsStore.colorBloomEnabled.collectAsState()
+    val intensity by SettingsStore.colorBloomIntensity.collectAsState()
+    val speed by SettingsStore.colorBloomSpeed.collectAsState()
+    val scope = rememberCoroutineScope()
+    val previewProgress = remember { Animatable(1f) }
+    val speedLabel = when {
+        speed < 0.80f -> "Slow"
+        speed > 1.35f -> "Fast"
+        else -> "Medium"
+    }
+    val durationMs = (1350f / speed.coerceIn(0.5f, 2.0f)).toInt().coerceIn(500, 3000)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+    ) {
+        SettingsSectionHeader("Live Preview")
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(104.dp)
+                .padding(bottom = 14.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF14141A))
+                .border(1.dp, SettingsBorder, RoundedCornerShape(16.dp))
+                .clickable {
+                    scope.launch {
+                        previewProgress.snapTo(0f)
+                        previewProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = durationMs,
+                                easing = CubicBezierEasing(0.18f, 0.9f, 0.30f, 1f),
+                            ),
+                        )
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val t = previewProgress.value
+                if (t < 0.999f) {
+                    val env = kotlin.math.sin(Math.PI * t).toFloat().coerceIn(0f, 1f)
+                    val alpha = env * intensity.coerceIn(0.20f, 1.0f)
+                    val maxDim = maxOf(size.width, size.height)
+                    val radius = maxDim * (0.12f + 1.18f * t)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                AccentPink.copy(alpha = alpha),
+                                AccentPurple.copy(alpha = alpha * 0.62f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.48f),
+                            radius = radius.coerceAtLeast(1f),
+                        ),
+                    )
+                }
+            }
+            Text(
+                text = "Tap to preview bloom",
+                fontFamily = InterFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.65f),
+            )
+        }
+
+        SettingsSectionHeader("Bloom Settings")
+        SettingsCardGroup {
+            SettingsToggleRow(
+                title = "Song-Change Color Bloom",
+                subtitle = "Expand a vibrant color wash when a new song starts",
+                icon = BadgeIcon.Sparkle,
+                iconColor = AccentPink,
+                checked = enabled,
+                onCheckedChange = SettingsStore::setColorBloomEnabled,
+            )
+            GroupDivider()
+            SettingsSliderRow(
+                label = "Bloom Intensity",
+                icon = BadgeIcon.Brightness,
+                iconColor = AccentPurple,
+                value = intensity,
+                valueRange = 0.20f..1.0f,
+                badgeWidth = 62.dp,
+                formattedValue = "${(intensity * 100f).roundToInt()}%",
+                onValueChange = SettingsStore::setColorBloomIntensity,
+            )
+            GroupDivider()
+            SettingsSliderRow(
+                label = "Bloom Speed",
+                icon = BadgeIcon.Speed,
+                iconColor = AccentCyan,
+                value = speed,
+                valueRange = 0.5f..2.0f,
+                badgeWidth = 72.dp,
+                formattedValue = speedLabel,
+                onValueChange = SettingsStore::setColorBloomSpeed,
+            )
+            GroupDivider()
+            val isDefault = kotlin.math.abs(intensity - 0.70f) < 0.01f && kotlin.math.abs(speed - 1.0f) < 0.01f
+            SettingsActionRow(
+                title = "Reset Bloom Defaults",
+                subtitle = if (isDefault) "Already at 70% · Medium" else "Restore 70% intensity & Medium speed",
+                icon = BadgeIcon.Reset,
+                iconColor = Color.White,
+                enabled = !isDefault,
+                onClick = SettingsStore::resetBloomDefaults,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun DisplayPerformanceSettingsPage() {
+    val keepScreenOn by SettingsStore.keepScreenOnEnabled.collectAsState()
+    val perfMode by SettingsStore.performanceModeEnabled.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+    ) {
         SettingsSectionHeader("Display")
         SettingsCardGroup {
             SettingsToggleRow(
@@ -948,6 +1133,18 @@ private fun ImmersiveSettingsPage() {
                 iconColor = AccentAmber,
                 checked = keepScreenOn,
                 onCheckedChange = SettingsStore::setKeepScreenOnEnabled,
+            )
+        }
+
+        SettingsSectionHeader("Performance")
+        SettingsCardGroup {
+            SettingsToggleRow(
+                title = "Performance Mode",
+                subtitle = "Use static backdrop & simplify fades to save battery",
+                icon = BadgeIcon.Bolt,
+                iconColor = AccentAmber,
+                checked = perfMode,
+                onCheckedChange = SettingsStore::setPerformanceModeEnabled,
             )
         }
         Spacer(Modifier.height(24.dp))

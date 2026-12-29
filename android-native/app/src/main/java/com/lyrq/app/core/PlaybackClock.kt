@@ -310,6 +310,48 @@ class PlaybackClock(
         hardSyncUntilUs = nowUs + HARD_SYNC_WINDOW_US
     }
 
+    /**
+     * Smart per-active-line drift check: leaves playback untouched within [toleranceMs] (default 10ms),
+     * smoothly slews moderate drift (10..120ms), and snaps directly above 120ms.
+     */
+    fun smoothAlignIfDrifted(
+        positionMs: Long,
+        isPlaying: Boolean,
+        durationMs: Long = 0L,
+        playbackRate: Float = 1f,
+        sampleTimeMs: Long = 0L,
+        toleranceMs: Long = 10L,
+    ): Boolean {
+        if (!isPlaying || previewing || seekTargetUs != null) return false
+        val deliveryLagMs = if (sampleTimeMs > 0L) {
+            val rawLag = android.os.SystemClock.elapsedRealtime() - sampleTimeMs
+            if (rawLag in 1L..500L) (rawLag * (if (playbackRate > 0f) playbackRate else 1f)).toLong() else 0L
+        } else {
+            0L
+        }
+        var nativeUs = (positionMs + deliveryLagMs + nativeLagMs).coerceAtLeast(0L) * 1_000L
+        val durUs = durationMs.coerceAtLeast(0L) * 1_000L
+        if (durUs > 0L && nativeUs > durUs) nativeUs = durUs
+
+        val derivedUs = advancingPositionUs
+        val errorUs = nativeUs - derivedUs
+        val absErr = abs(errorUs)
+        if (absErr <= toleranceMs * 1_000L) return false
+
+        durationUs = durUs
+        positionUs = if (absErr <= 120_000L) {
+            derivedUs + (errorUs * 0.50).roundToLong()
+        } else {
+            nativeUs
+        }
+        anchorUs = nowUs
+        playing = true
+        rate = if (playbackRate > 0f) playbackRate else 1f
+        lastNativePosUs = if (sampleTimeMs > 0L) nativeUs else null
+        if (sampleTimeMs > 0L) lastSampleTimeMs = sampleTimeMs
+        return true
+    }
+
     fun reset() {
         positionUs = 0L
         anchorUs = nowUs

@@ -54,8 +54,11 @@ object SettingsStore {
     private val _colorBloomEnabled = MutableStateFlow(false)
     val colorBloomEnabled: StateFlow<Boolean> = _colorBloomEnabled.asStateFlow()
 
-    private val _colorBloomIntensity = MutableStateFlow(0.68f)
+    private val _colorBloomIntensity = MutableStateFlow(0.70f)
     val colorBloomIntensity: StateFlow<Float> = _colorBloomIntensity.asStateFlow()
+
+    private val _colorBloomSpeed = MutableStateFlow(1.0f)
+    val colorBloomSpeed: StateFlow<Float> = _colorBloomSpeed.asStateFlow()
 
     private val _hapticLyricsEnabled = MutableStateFlow(false)
     val hapticLyricsEnabled: StateFlow<Boolean> = _hapticLyricsEnabled.asStateFlow()
@@ -158,7 +161,8 @@ object SettingsStore {
             }
             _adaptiveAccentEnabled.value = prefs.getBoolean("adaptive_accent_enabled", false)
             _colorBloomEnabled.value = prefs.getBoolean("color_bloom_enabled", false)
-            _colorBloomIntensity.value = prefs.getFloat("color_bloom_intensity", 0.68f).coerceIn(0.20f, 1.0f)
+            _colorBloomIntensity.value = prefs.getFloat("color_bloom_intensity", 0.70f).coerceIn(0.20f, 1.0f)
+            _colorBloomSpeed.value = prefs.getFloat("color_bloom_speed", 1.0f).coerceIn(0.5f, 2.0f)
             _hapticLyricsEnabled.value = prefs.getBoolean("haptic_lyrics_enabled", false)
             _hapticIntensity.value = prefs.getFloat("haptic_intensity", 0.5f)
             _wordToWordHapticsEnabled.value = prefs.getBoolean("word_to_word_haptics_enabled", true)
@@ -249,6 +253,21 @@ object SettingsStore {
         val clamped = value.coerceIn(0.20f, 1.0f)
         _colorBloomIntensity.value = clamped
         prefs.edit().putFloat("color_bloom_intensity", clamped).apply()
+    }
+
+    fun setColorBloomSpeed(value: Float) {
+        val clamped = value.coerceIn(0.5f, 2.0f)
+        _colorBloomSpeed.value = clamped
+        prefs.edit().putFloat("color_bloom_speed", clamped).apply()
+    }
+
+    fun resetBloomDefaults() {
+        _colorBloomIntensity.value = 0.70f
+        _colorBloomSpeed.value = 1.0f
+        prefs.edit()
+            .putFloat("color_bloom_intensity", 0.70f)
+            .putFloat("color_bloom_speed", 1.0f)
+            .apply()
     }
 
     fun setHapticLyricsEnabled(value: Boolean) {

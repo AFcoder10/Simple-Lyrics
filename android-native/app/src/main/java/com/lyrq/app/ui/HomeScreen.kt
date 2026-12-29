@@ -144,6 +144,7 @@ fun HomeScreen() {
     val adaptiveAccentEnabled by SettingsStore.adaptiveAccentEnabled.collectAsStateWithLifecycle()
     val colorBloomEnabled by SettingsStore.colorBloomEnabled.collectAsStateWithLifecycle()
     val colorBloomIntensity by SettingsStore.colorBloomIntensity.collectAsStateWithLifecycle()
+    val colorBloomSpeed by SettingsStore.colorBloomSpeed.collectAsStateWithLifecycle()
     val providerOrder by SettingsStore.providerOrder.collectAsStateWithLifecycle()
     val fontSizeSp by SettingsStore.lyricsFontSize.collectAsStateWithLifecycle()
     val romanization by SettingsStore.romanizationEnabled.collectAsStateWithLifecycle()
@@ -156,6 +157,7 @@ fun HomeScreen() {
     var visualPosMs by remember { mutableLongStateOf(0L) }
     var useLyricsOffset by remember { mutableStateOf(true) }
     var lastResyncAtMs by remember { mutableLongStateOf(0L) }
+    var lastLineSyncAtMs by remember { mutableLongStateOf(0L) }
 
     var lyricsData by remember { mutableStateOf<LyricsData?>(null) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -706,6 +708,27 @@ fun HomeScreen() {
         }
     }
 
+    val handleLineSyncCheck: () -> Unit = {
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (nowMs - lastLineSyncAtMs >= 200L) {
+            lastLineSyncAtMs = nowMs
+            val live = MediaNotificationListener.readLivePosition()
+            if (live != null && live.isAdvancing) {
+                val adjusted = clock.smoothAlignIfDrifted(
+                    positionMs = live.positionMs,
+                    isPlaying = true,
+                    durationMs = live.durationMs,
+                    playbackRate = live.playbackRate,
+                    sampleTimeMs = live.sampleTimeMs,
+                    toleranceMs = 10L,
+                )
+                if (adjusted) {
+                    visualPosMs = clock.positionMs
+                }
+            }
+        }
+    }
+
     val fullScreenTransition = updateTransition(
         targetState = showFullScreenArtwork && !mediaState.isEmpty,
         label = "fs_art_tx",
@@ -736,6 +759,7 @@ fun HomeScreen() {
             colorBloomEnabled = colorBloomEnabled,
             bloomColor = artworkAccent,
             bloomIntensity = colorBloomIntensity,
+            bloomSpeed = colorBloomSpeed,
         )
 
         // 1. Portrait UI layer (unmounts cleanly at 0.38 so GPU never blurs two LyricsViews simultaneously)
@@ -895,6 +919,7 @@ fun HomeScreen() {
                                                 onLyricsInteraction = {
                                                     useLyricsOffset = false
                                                 },
+                                                onActiveLineChanged = handleLineSyncCheck,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
 
@@ -1105,6 +1130,7 @@ fun HomeScreen() {
                             onLyricsInteraction = {
                                 useLyricsOffset = false
                             },
+                            onActiveLineChanged = handleLineSyncCheck,
                             modifier = Modifier
                                 .weight(0.58f)
                                 .fillMaxHeight()

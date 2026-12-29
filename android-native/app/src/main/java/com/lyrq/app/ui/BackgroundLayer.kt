@@ -80,7 +80,8 @@ fun BackgroundLayer(
     parallaxState: ParallaxState? = null,
     colorBloomEnabled: Boolean = false,
     bloomColor: Color? = null,
-    bloomIntensity: Float = 0.68f,
+    bloomIntensity: Float = 0.70f,
+    bloomSpeed: Float = 1.0f,
     modifier: Modifier = Modifier,
 ) {
     var processedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -104,10 +105,11 @@ fun BackgroundLayer(
         if (tint == null) return@LaunchedEffect
         bloomTint.value = tint
         bloomProgress.snapTo(0f)
+        val durationMs = (1350f / bloomSpeed.coerceIn(0.5f, 2.0f)).toInt().coerceIn(500, 3000)
         bloomProgress.animateTo(
             targetValue = 1f,
             animationSpec = tween(
-                durationMillis = 1350,
+                durationMillis = durationMs,
                 easing = androidx.compose.animation.core.CubicBezierEasing(0.18f, 0.9f, 0.30f, 1f),
             ),
         )

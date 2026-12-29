@@ -56,4 +56,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("androidx.media3:media3-exoplayer:1.9.2")
     implementation("androidx.media3:media3-exoplayer-hls:1.9.2")
+    implementation("dev.chrisbanes.haze:haze:2.2.0")
+    implementation("dev.chrisbanes.haze:haze-glass:2.2.0")
 }

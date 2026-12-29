@@ -112,6 +112,9 @@ import com.lyrq.app.data.MotionArtworkSource
 import com.lyrq.app.data.SettingsStore
 import com.lyrq.app.data.TtmlParser
 import com.lyrq.app.data.providers.LyricsProviderCatalog
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -143,6 +146,9 @@ fun HomeScreen() {
     val upNextEnabled by SettingsStore.upNextEnabled.collectAsStateWithLifecycle()
     val adaptiveAccentEnabled by SettingsStore.adaptiveAccentEnabled.collectAsStateWithLifecycle()
     val colorBloomEnabled by SettingsStore.colorBloomEnabled.collectAsStateWithLifecycle()
+    val liquidGlassEnabled by SettingsStore.liquidGlassEnabled.collectAsStateWithLifecycle()
+    val hazeState = rememberHazeState()
+    val useLiquidGlass = liquidGlassEnabled && !performanceMode
     val providerOrder by SettingsStore.providerOrder.collectAsStateWithLifecycle()
     val fontSizeSp by SettingsStore.lyricsFontSize.collectAsStateWithLifecycle()
     val romanization by SettingsStore.romanizationEnabled.collectAsStateWithLifecycle()
@@ -711,6 +717,7 @@ fun HomeScreen() {
             parallaxState = parallaxState,
             colorBloomEnabled = colorBloomEnabled,
             bloomColor = artworkAccent,
+            modifier = Modifier.hazeSource(hazeState),
         )
 
         // 1. Portrait UI layer (unmounts cleanly at 0.38 so GPU never blurs two LyricsViews simultaneously)
@@ -742,6 +749,8 @@ fun HomeScreen() {
                                 showBgInFullScreen = showBgInFullScreen,
                                 isCanvas = activeFullScreenIsCanvas,
                                 accentColor = uiAccent,
+                                hazeState = hazeState,
+                                liquidGlassEnabled = useLiquidGlass,
                                 onMotionError = {
                                     if (activeFullScreenIsCanvas) {
                                         ArtworkRepository.invalidateCanvasCache(context, mediaState.title, mediaState.artist)
@@ -870,7 +879,9 @@ fun HomeScreen() {
                                                 onLyricsInteraction = {
                                                     useLyricsOffset = false
                                                 },
-                                                modifier = Modifier.fillMaxSize(),
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .hazeSource(hazeState),
                                             )
 
                                             PortraitUpNextOverlay(
@@ -921,6 +932,8 @@ fun HomeScreen() {
                                         },
                                         onResyncClick = handleResync,
                                         accentColor = uiAccent,
+                                        hazeState = hazeState,
+                                        liquidGlassEnabled = useLiquidGlass,
                                         modifier = Modifier.align(Alignment.BottomCenter),
                                     )
                                 }
@@ -1041,6 +1054,8 @@ fun HomeScreen() {
                             },
                             onResyncClick = handleResync,
                             accentColor = uiAccent,
+                            hazeState = hazeState,
+                            liquidGlassEnabled = useLiquidGlass,
                             modifier = Modifier
                                 .weight(0.42f)
                                 .fillMaxHeight(),
@@ -1388,6 +1403,8 @@ private fun LandscapeLeftPane(
     onLyricsSwitchClick: () -> Unit,
     onResyncClick: () -> Boolean,
     accentColor: Color? = null,
+    hazeState: HazeState? = null,
+    liquidGlassEnabled: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val imageBitmap = remember(artwork) { artwork?.asImageBitmap() }
@@ -1581,6 +1598,8 @@ private fun LandscapeLeftPane(
             onLyricsSwitchClick = onLyricsSwitchClick,
             onResyncClick = onResyncClick,
             accentColor = accentColor,
+            hazeState = hazeState,
+            liquidGlassEnabled = liquidGlassEnabled,
             compact = true,
             modifier = Modifier
                 .align(Alignment.BottomCenter)

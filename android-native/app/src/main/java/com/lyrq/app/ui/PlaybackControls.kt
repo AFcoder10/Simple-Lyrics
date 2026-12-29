@@ -26,7 +26,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.glass.GlassStyle
+import dev.chrisbanes.haze.glass.hazeGlass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -91,6 +96,8 @@ fun PlaybackControls(
     onLyricsSwitchClick: (() -> Unit)? = null,
     onResyncClick: (() -> Boolean)? = null,
     accentColor: Color? = null,
+    hazeState: HazeState? = null,
+    liquidGlassEnabled: Boolean = false,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -145,25 +152,60 @@ fun PlaybackControls(
             val ppBtnSize = if (compact) 48.dp else 64.dp
             val ppIconSize = if (compact) 29.dp else 38.dp
 
-            // Clean normal glass pill container, exact same width so left/right edges align flush with seekbar.
+            val useLiquidGlass = liquidGlassEnabled && hazeState != null
+            val pillShape = remember { RoundedCornerShape(percent = 50) }
+            val glassStyle = remember(pillShape) {
+                GlassStyle.regular.then {
+                    shape(pillShape)
+                    tint(Color(0x1E000000))
+                }
+            }
+
+            // Liquid Glass (Haze 2) pill when enabled; falls back cleanly to soft GPU glass when toggled off.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(pillHeight)
-                    .drawBehind {
-                        val strokePx = 0.85.dp.toPx()
-                        val half = strokePx * 0.5f
-                        val r = CornerRadius(size.height * 0.5f, size.height * 0.5f)
-                        drawRoundRect(color = GlassTintColor, size = size, cornerRadius = r)
-                        drawRoundRect(color = GlassSheenColor, size = size, cornerRadius = r)
-                        drawRoundRect(
-                            color = GlassBorderColor,
-                            topLeft = Offset(half, half),
-                            size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
-                            cornerRadius = CornerRadius((size.height - strokePx) * 0.5f, (size.height - strokePx) * 0.5f),
-                            style = Stroke(width = strokePx),
-                        )
-                    }
+                    .then(
+                        if (useLiquidGlass) {
+                            Modifier
+                                .hazeGlass(
+                                    input = HazeInput.Sources(hazeState!!),
+                                    style = glassStyle,
+                                )
+                                .drawBehind {
+                                    // Subtle directional grazing edge highlight (soft top, whisper bottom).
+                                    val strokePx = 0.85.dp.toPx()
+                                    val half = strokePx * 0.5f
+                                    drawRoundRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to Color(0x2AFFFFFF),
+                                            0.5f to Color(0x0EFFFFFF),
+                                            1f to Color(0x1CFFFFFF),
+                                        ),
+                                        topLeft = Offset(half, half),
+                                        size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
+                                        cornerRadius = CornerRadius((size.height - strokePx) * 0.5f, (size.height - strokePx) * 0.5f),
+                                        style = Stroke(width = strokePx),
+                                    )
+                                }
+                        } else {
+                            Modifier.drawBehind {
+                                val strokePx = 0.85.dp.toPx()
+                                val half = strokePx * 0.5f
+                                val r = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                                drawRoundRect(color = GlassTintColor, size = size, cornerRadius = r)
+                                drawRoundRect(color = GlassSheenColor, size = size, cornerRadius = r)
+                                drawRoundRect(
+                                    color = GlassBorderColor,
+                                    topLeft = Offset(half, half),
+                                    size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
+                                    cornerRadius = CornerRadius((size.height - strokePx) * 0.5f, (size.height - strokePx) * 0.5f),
+                                    style = Stroke(width = strokePx),
+                                )
+                            }
+                        },
+                    )
                     .padding(horizontal = if (compact) 8.dp else 12.dp),
                 contentAlignment = Alignment.Center,
             ) {

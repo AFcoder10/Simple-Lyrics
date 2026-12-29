@@ -196,7 +196,6 @@ class MediaNotificationListener : NotificationListenerService() {
 
     private var lastArtKey: String? = null
     private var cachedArt: Bitmap? = null
-    private var lastBroadcastTime = 0L
     private val lyricClock = LyricClock(SystemClock.elapsedRealtime())
     private var endBufferingReport: LyricClock.Report? = null
     private var lastReportAt = 0L

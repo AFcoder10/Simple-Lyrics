@@ -334,6 +334,7 @@ private fun AppearanceSettingsPage(
     val upNextEnabled by SettingsStore.upNextEnabled.collectAsState()
     val adaptiveAccent by SettingsStore.adaptiveAccentEnabled.collectAsState()
     val colorBloom by SettingsStore.colorBloomEnabled.collectAsState()
+    val colorBloomIntensity by SettingsStore.colorBloomIntensity.collectAsState()
     val perfMode by SettingsStore.performanceModeEnabled.collectAsState()
 
     Column(
@@ -397,6 +398,20 @@ private fun AppearanceSettingsPage(
                 checked = colorBloom,
                 onCheckedChange = SettingsStore::setColorBloomEnabled,
             )
+            AnimatedVisibility(visible = colorBloom) {
+                Column {
+                    GroupDivider()
+                    SettingsSliderRow(
+                        label = "Bloom Intensity",
+                        icon = BadgeIcon.Sparkle,
+                        iconColor = AccentPink,
+                        value = colorBloomIntensity,
+                        valueRange = 0.20f..1.0f,
+                        formattedValue = "${(colorBloomIntensity * 100f).roundToInt()}%",
+                        onValueChange = SettingsStore::setColorBloomIntensity,
+                    )
+                }
+            }
         }
 
         SettingsSectionHeader("Performance")

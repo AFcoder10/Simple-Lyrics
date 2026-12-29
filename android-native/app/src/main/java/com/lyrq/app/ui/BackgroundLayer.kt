@@ -80,6 +80,7 @@ fun BackgroundLayer(
     parallaxState: ParallaxState? = null,
     colorBloomEnabled: Boolean = false,
     bloomColor: Color? = null,
+    bloomIntensity: Float = 0.68f,
     modifier: Modifier = Modifier,
 ) {
     var processedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -289,7 +290,7 @@ fun BackgroundLayer(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val t = bloomProgress.value
                 val env = kotlin.math.sin(Math.PI * t).toFloat().coerceIn(0f, 1f)
-                val alpha = env * 0.68f
+                val alpha = env * bloomIntensity.coerceIn(0.20f, 1.0f)
                 if (alpha > 0.002f) {
                     val maxDim = maxOf(size.width, size.height)
                     val radius = maxDim * (0.12f + 1.18f * t)

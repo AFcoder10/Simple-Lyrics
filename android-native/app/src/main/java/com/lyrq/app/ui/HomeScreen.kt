@@ -143,6 +143,7 @@ fun HomeScreen() {
     val upNextEnabled by SettingsStore.upNextEnabled.collectAsStateWithLifecycle()
     val adaptiveAccentEnabled by SettingsStore.adaptiveAccentEnabled.collectAsStateWithLifecycle()
     val colorBloomEnabled by SettingsStore.colorBloomEnabled.collectAsStateWithLifecycle()
+    val colorBloomIntensity by SettingsStore.colorBloomIntensity.collectAsStateWithLifecycle()
     val providerOrder by SettingsStore.providerOrder.collectAsStateWithLifecycle()
     val fontSizeSp by SettingsStore.lyricsFontSize.collectAsStateWithLifecycle()
     val romanization by SettingsStore.romanizationEnabled.collectAsStateWithLifecycle()
@@ -734,6 +735,7 @@ fun HomeScreen() {
             parallaxState = parallaxState,
             colorBloomEnabled = colorBloomEnabled,
             bloomColor = artworkAccent,
+            bloomIntensity = colorBloomIntensity,
         )
 
         // 1. Portrait UI layer (unmounts cleanly at 0.38 so GPU never blurs two LyricsViews simultaneously)

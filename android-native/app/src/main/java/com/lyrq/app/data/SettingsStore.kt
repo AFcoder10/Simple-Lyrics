@@ -54,9 +54,6 @@ object SettingsStore {
     private val _colorBloomEnabled = MutableStateFlow(false)
     val colorBloomEnabled: StateFlow<Boolean> = _colorBloomEnabled.asStateFlow()
 
-    private val _liquidGlassEnabled = MutableStateFlow(true)
-    val liquidGlassEnabled: StateFlow<Boolean> = _liquidGlassEnabled.asStateFlow()
-
     private val _hapticLyricsEnabled = MutableStateFlow(false)
     val hapticLyricsEnabled: StateFlow<Boolean> = _hapticLyricsEnabled.asStateFlow()
 
@@ -158,7 +155,6 @@ object SettingsStore {
             }
             _adaptiveAccentEnabled.value = prefs.getBoolean("adaptive_accent_enabled", false)
             _colorBloomEnabled.value = prefs.getBoolean("color_bloom_enabled", false)
-            _liquidGlassEnabled.value = prefs.getBoolean("liquid_glass_enabled", true)
             _hapticLyricsEnabled.value = prefs.getBoolean("haptic_lyrics_enabled", false)
             _hapticIntensity.value = prefs.getFloat("haptic_intensity", 0.5f)
             _wordToWordHapticsEnabled.value = prefs.getBoolean("word_to_word_haptics_enabled", true)
@@ -243,11 +239,6 @@ object SettingsStore {
     fun setColorBloomEnabled(value: Boolean) {
         _colorBloomEnabled.value = value
         prefs.edit().putBoolean("color_bloom_enabled", value).apply()
-    }
-
-    fun setLiquidGlassEnabled(value: Boolean) {
-        _liquidGlassEnabled.value = value
-        prefs.edit().putBoolean("liquid_glass_enabled", value).apply()
     }
 
     fun setHapticLyricsEnabled(value: Boolean) {

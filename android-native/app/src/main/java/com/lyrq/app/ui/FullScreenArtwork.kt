@@ -70,9 +70,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyrq.app.core.MediaState
 import com.lyrq.app.data.SettingsStore
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 
 /**
  * Full-screen artwork modal matching Flutter's FullScreenArtwork:
@@ -101,13 +98,8 @@ fun FullScreenArtwork(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     isCanvas: Boolean = false,
     accentColor: Color? = null,
-    hazeState: HazeState? = null,
-    liquidGlassEnabled: Boolean = false,
-    parallaxState: ParallaxState? = null,
     onMotionError: (() -> Unit)? = null,
 ) {
-    val fsHazeState = rememberHazeState()
-    val effectiveHazeState = if (showBgInFullScreen && !isCanvas && hazeState != null) hazeState else fsHazeState
     val isLive = animatedEnabled && !tallVideoUrl.isNullOrBlank()
     val isPlaying = mediaState.isPlaying
     val imageBitmap = remember(artwork) { artwork?.asImageBitmap() }
@@ -201,7 +193,7 @@ fun FullScreenArtwork(
         val reflectionTop = (liveVideoHeight - liveFadeHeight - 24.dp).coerceIn(0.dp, screenH)
 
         if (isLive && isCanvas) {
-            Box(modifier = Modifier.fillMaxSize().hazeSource(fsHazeState)) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 // Static artwork anchor for sharedBounds (never warps TextureView!).
                 // Fades cleanly into the full-bleed 9:16 Spotify Canvas with zero bottom effect.
                 Box(
@@ -270,7 +262,7 @@ fun FullScreenArtwork(
                 }
             }
         } else if (isLive) {
-                Box(modifier = Modifier.fillMaxSize().hazeSource(fsHazeState)) {
+                Box(modifier = Modifier.fillMaxSize()) {
                     // Clean static artwork anchor for sharedBounds (never warps TextureView!).
                     // Only draw its bitmap while transitioning so steady live playback has zero overdraw.
                     Box(
@@ -436,7 +428,6 @@ fun FullScreenArtwork(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(fsHazeState)
                         .padding(bottom = screenH * 0.20f),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -585,9 +576,6 @@ fun FullScreenArtwork(
                 onPrevious = onPrevious,
                 onSeekCommit = onSeekCommit,
                 accentColor = accentColor,
-                hazeState = effectiveHazeState,
-                liquidGlassEnabled = liquidGlassEnabled,
-                parallaxState = parallaxState,
             )
         }
     }

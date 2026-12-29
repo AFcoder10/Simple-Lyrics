@@ -334,7 +334,6 @@ private fun AppearanceSettingsPage(
     val upNextEnabled by SettingsStore.upNextEnabled.collectAsState()
     val adaptiveAccent by SettingsStore.adaptiveAccentEnabled.collectAsState()
     val colorBloom by SettingsStore.colorBloomEnabled.collectAsState()
-    val liquidGlass by SettingsStore.liquidGlassEnabled.collectAsState()
     val perfMode by SettingsStore.performanceModeEnabled.collectAsState()
 
     Column(
@@ -397,15 +396,6 @@ private fun AppearanceSettingsPage(
                 iconColor = AccentPink,
                 checked = colorBloom,
                 onCheckedChange = SettingsStore::setColorBloomEnabled,
-            )
-            GroupDivider()
-            SettingsToggleRow(
-                title = "Liquid Glass Controls",
-                subtitle = "Real frosted backdrop blur & glass refraction on controls",
-                icon = BadgeIcon.Blur,
-                iconColor = AccentCyan,
-                checked = liquidGlass,
-                onCheckedChange = SettingsStore::setLiquidGlassEnabled,
             )
         }
 

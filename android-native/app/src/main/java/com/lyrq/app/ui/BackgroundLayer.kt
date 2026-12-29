@@ -92,20 +92,22 @@ fun BackgroundLayer(
     val bloomTint = remember { mutableStateOf<Color?>(null) }
     var lastBloomArt by remember { mutableStateOf<Bitmap?>(artwork) }
 
-    LaunchedEffect(artwork, colorBloomEnabled, bloomColor, performanceMode) {
+    LaunchedEffect(artwork, colorBloomEnabled, performanceMode) {
         if (!colorBloomEnabled || performanceMode || artwork == null || artwork === lastBloomArt) {
-            if (artwork != null) lastBloomArt = artwork
             return@LaunchedEffect
         }
-        val tint = bloomColor ?: return@LaunchedEffect
+        val tint = withContext(Dispatchers.Default) {
+            com.lyrq.app.core.extractVibrantAccent(artwork)
+        } ?: bloomColor
         lastBloomArt = artwork
+        if (tint == null) return@LaunchedEffect
         bloomTint.value = tint
         bloomProgress.snapTo(0f)
         bloomProgress.animateTo(
             targetValue = 1f,
             animationSpec = tween(
-                durationMillis = 950,
-                easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+                durationMillis = 1350,
+                easing = androidx.compose.animation.core.CubicBezierEasing(0.18f, 0.9f, 0.30f, 1f),
             ),
         )
     }
@@ -281,23 +283,25 @@ fun BackgroundLayer(
             )
         }
 
-        // Optional Song-Change Color Bloom: soft expanding radial wash (zero blur/Offscreen cost).
+        // Optional Song-Change Color Bloom: noticeable expanding radial color wash (zero blur/Offscreen cost).
         val activeBloomColor = bloomTint.value
         if (colorBloomEnabled && !performanceMode && activeBloomColor != null && bloomProgress.value < 0.999f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val t = bloomProgress.value
-                val alpha = kotlin.math.sin(Math.PI * t).toFloat().coerceIn(0f, 1f) * 0.36f
+                val env = kotlin.math.sin(Math.PI * t).toFloat().coerceIn(0f, 1f)
+                val alpha = env * 0.68f
                 if (alpha > 0.002f) {
                     val maxDim = maxOf(size.width, size.height)
-                    val radius = maxDim * (0.14f + 1.05f * t)
+                    val radius = maxDim * (0.12f + 1.18f * t)
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
                                 activeBloomColor.copy(alpha = alpha),
-                                activeBloomColor.copy(alpha = alpha * 0.42f),
+                                activeBloomColor.copy(alpha = alpha * 0.62f),
+                                activeBloomColor.copy(alpha = alpha * 0.22f),
                                 Color.Transparent,
                             ),
-                            center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.42f),
+                            center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.36f),
                             radius = radius.coerceAtLeast(1f),
                         ),
                     )

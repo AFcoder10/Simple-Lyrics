@@ -112,9 +112,6 @@ import com.lyrq.app.data.MotionArtworkSource
 import com.lyrq.app.data.SettingsStore
 import com.lyrq.app.data.TtmlParser
 import com.lyrq.app.data.providers.LyricsProviderCatalog
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -146,9 +143,6 @@ fun HomeScreen() {
     val upNextEnabled by SettingsStore.upNextEnabled.collectAsStateWithLifecycle()
     val adaptiveAccentEnabled by SettingsStore.adaptiveAccentEnabled.collectAsStateWithLifecycle()
     val colorBloomEnabled by SettingsStore.colorBloomEnabled.collectAsStateWithLifecycle()
-    val liquidGlassEnabled by SettingsStore.liquidGlassEnabled.collectAsStateWithLifecycle()
-    val hazeState = rememberHazeState()
-    val useLiquidGlass = liquidGlassEnabled && !performanceMode
     val providerOrder by SettingsStore.providerOrder.collectAsStateWithLifecycle()
     val fontSizeSp by SettingsStore.lyricsFontSize.collectAsStateWithLifecycle()
     val romanization by SettingsStore.romanizationEnabled.collectAsStateWithLifecycle()
@@ -444,6 +438,29 @@ fun HomeScreen() {
         }
     }
 
+    // 5-second start-of-track watchdog: polls live MediaController position directly every 250ms
+    // right after each song change (or app resume) so lyrics lock to the exact audio start millisecond.
+    LaunchedEffect(mediaState.trackKey, isAppStarted) {
+        if (mediaState.isEmpty || !isAppStarted || !hasStableIdentity(mediaState)) return@LaunchedEffect
+        var prevAdvancing = mediaState.isAdvancing
+        repeat(20) {
+            delay(250L)
+            val live = MediaNotificationListener.readLivePosition() ?: return@repeat
+            val drift = kotlin.math.abs(live.positionMs - clock.positionMs)
+            if (drift > 25L || live.isAdvancing != prevAdvancing) {
+                prevAdvancing = live.isAdvancing
+                clock.forceSnap(
+                    positionMs = live.positionMs,
+                    isPlaying = live.isAdvancing,
+                    durationMs = live.durationMs,
+                    playbackRate = live.playbackRate,
+                    sampleTimeMs = live.sampleTimeMs,
+                )
+                visualPosMs = clock.positionMs
+            }
+        }
+    }
+
     // Instant RAM/disk-cache hit on track change for BOTH lyrics and artwork; 600ms debounce only for network fetch.
     LaunchedEffect(mediaState.trackKey) {
         if (mediaState.isEmpty || !hasStableIdentity(mediaState)) return@LaunchedEffect
@@ -717,7 +734,6 @@ fun HomeScreen() {
             parallaxState = parallaxState,
             colorBloomEnabled = colorBloomEnabled,
             bloomColor = artworkAccent,
-            modifier = Modifier.hazeSource(hazeState),
         )
 
         // 1. Portrait UI layer (unmounts cleanly at 0.38 so GPU never blurs two LyricsViews simultaneously)
@@ -749,9 +765,6 @@ fun HomeScreen() {
                                 showBgInFullScreen = showBgInFullScreen,
                                 isCanvas = activeFullScreenIsCanvas,
                                 accentColor = uiAccent,
-                                hazeState = hazeState,
-                                liquidGlassEnabled = useLiquidGlass,
-                                parallaxState = parallaxState,
                                 onMotionError = {
                                     if (activeFullScreenIsCanvas) {
                                         ArtworkRepository.invalidateCanvasCache(context, mediaState.title, mediaState.artist)
@@ -880,9 +893,7 @@ fun HomeScreen() {
                                                 onLyricsInteraction = {
                                                     useLyricsOffset = false
                                                 },
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .hazeSource(hazeState),
+                                                modifier = Modifier.fillMaxSize(),
                                             )
 
                                             PortraitUpNextOverlay(
@@ -933,9 +944,6 @@ fun HomeScreen() {
                                         },
                                         onResyncClick = handleResync,
                                         accentColor = uiAccent,
-                                        hazeState = hazeState,
-                                        liquidGlassEnabled = useLiquidGlass,
-                                        parallaxState = parallaxState,
                                         modifier = Modifier.align(Alignment.BottomCenter),
                                     )
                                 }
@@ -1056,9 +1064,6 @@ fun HomeScreen() {
                             },
                             onResyncClick = handleResync,
                             accentColor = uiAccent,
-                            hazeState = hazeState,
-                            liquidGlassEnabled = useLiquidGlass,
-                            parallaxState = parallaxState,
                             modifier = Modifier
                                 .weight(0.42f)
                                 .fillMaxHeight(),
@@ -1406,9 +1411,6 @@ private fun LandscapeLeftPane(
     onLyricsSwitchClick: () -> Unit,
     onResyncClick: () -> Boolean,
     accentColor: Color? = null,
-    hazeState: HazeState? = null,
-    liquidGlassEnabled: Boolean = false,
-    parallaxState: ParallaxState? = null,
     modifier: Modifier = Modifier,
 ) {
     val imageBitmap = remember(artwork) { artwork?.asImageBitmap() }
@@ -1602,9 +1604,6 @@ private fun LandscapeLeftPane(
             onLyricsSwitchClick = onLyricsSwitchClick,
             onResyncClick = onResyncClick,
             accentColor = accentColor,
-            hazeState = hazeState,
-            liquidGlassEnabled = liquidGlassEnabled,
-            parallaxState = parallaxState,
             compact = true,
             modifier = Modifier
                 .align(Alignment.BottomCenter)

@@ -74,7 +74,13 @@ class PlaybackClock(
         songChanged: Boolean = false,
         sampleTimeMs: Long = 0L,
     ) {
-        var nativeUs = (positionMs + nativeLagMs).coerceAtLeast(0L) * 1_000L
+        val deliveryLagMs = if (isPlaying && sampleTimeMs > 0L) {
+            val rawLag = android.os.SystemClock.elapsedRealtime() - sampleTimeMs
+            if (rawLag in 1L..500L) (rawLag * (if (playbackRate > 0f) playbackRate else 1f)).toLong() else 0L
+        } else {
+            0L
+        }
+        var nativeUs = (positionMs + deliveryLagMs + nativeLagMs).coerceAtLeast(0L) * 1_000L
         val durUs = durationMs.coerceAtLeast(0L) * 1_000L
         if (durUs > 0L && nativeUs > durUs) nativeUs = durUs
 
@@ -281,7 +287,13 @@ class PlaybackClock(
         playbackRate: Float = 1f,
         sampleTimeMs: Long = 0L,
     ) {
-        var nativeUs = (positionMs + nativeLagMs).coerceAtLeast(0L) * 1_000L
+        val deliveryLagMs = if (isPlaying && sampleTimeMs > 0L) {
+            val rawLag = android.os.SystemClock.elapsedRealtime() - sampleTimeMs
+            if (rawLag in 1L..500L) (rawLag * (if (playbackRate > 0f) playbackRate else 1f)).toLong() else 0L
+        } else {
+            0L
+        }
+        var nativeUs = (positionMs + deliveryLagMs + nativeLagMs).coerceAtLeast(0L) * 1_000L
         val durUs = durationMs.coerceAtLeast(0L) * 1_000L
         if (durUs > 0L && nativeUs > durUs) nativeUs = durUs
         clearSeek()

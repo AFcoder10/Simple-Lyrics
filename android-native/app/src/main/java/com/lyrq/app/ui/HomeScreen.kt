@@ -751,6 +751,7 @@ fun HomeScreen() {
                                 accentColor = uiAccent,
                                 hazeState = hazeState,
                                 liquidGlassEnabled = useLiquidGlass,
+                                parallaxState = parallaxState,
                                 onMotionError = {
                                     if (activeFullScreenIsCanvas) {
                                         ArtworkRepository.invalidateCanvasCache(context, mediaState.title, mediaState.artist)
@@ -934,6 +935,7 @@ fun HomeScreen() {
                                         accentColor = uiAccent,
                                         hazeState = hazeState,
                                         liquidGlassEnabled = useLiquidGlass,
+                                        parallaxState = parallaxState,
                                         modifier = Modifier.align(Alignment.BottomCenter),
                                     )
                                 }
@@ -1056,6 +1058,7 @@ fun HomeScreen() {
                             accentColor = uiAccent,
                             hazeState = hazeState,
                             liquidGlassEnabled = useLiquidGlass,
+                            parallaxState = parallaxState,
                             modifier = Modifier
                                 .weight(0.42f)
                                 .fillMaxHeight(),
@@ -1405,6 +1408,7 @@ private fun LandscapeLeftPane(
     accentColor: Color? = null,
     hazeState: HazeState? = null,
     liquidGlassEnabled: Boolean = false,
+    parallaxState: ParallaxState? = null,
     modifier: Modifier = Modifier,
 ) {
     val imageBitmap = remember(artwork) { artwork?.asImageBitmap() }
@@ -1600,6 +1604,7 @@ private fun LandscapeLeftPane(
             accentColor = accentColor,
             hazeState = hazeState,
             liquidGlassEnabled = liquidGlassEnabled,
+            parallaxState = parallaxState,
             compact = true,
             modifier = Modifier
                 .align(Alignment.BottomCenter)

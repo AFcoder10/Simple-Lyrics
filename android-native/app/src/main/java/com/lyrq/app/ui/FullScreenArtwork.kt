@@ -103,6 +103,7 @@ fun FullScreenArtwork(
     accentColor: Color? = null,
     hazeState: HazeState? = null,
     liquidGlassEnabled: Boolean = false,
+    parallaxState: ParallaxState? = null,
     onMotionError: (() -> Unit)? = null,
 ) {
     val fsHazeState = rememberHazeState()
@@ -586,6 +587,7 @@ fun FullScreenArtwork(
                 accentColor = accentColor,
                 hazeState = effectiveHazeState,
                 liquidGlassEnabled = liquidGlassEnabled,
+                parallaxState = parallaxState,
             )
         }
     }

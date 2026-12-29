@@ -28,10 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.glass.GlassStyle
-import dev.chrisbanes.haze.glass.hazeGlass
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -98,6 +99,7 @@ fun PlaybackControls(
     accentColor: Color? = null,
     hazeState: HazeState? = null,
     liquidGlassEnabled: Boolean = false,
+    parallaxState: ParallaxState? = null,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -154,14 +156,17 @@ fun PlaybackControls(
 
             val useLiquidGlass = liquidGlassEnabled && hazeState != null
             val pillShape = remember { RoundedCornerShape(percent = 50) }
-            val glassStyle = remember(pillShape) {
-                GlassStyle.regular.then {
-                    shape(pillShape)
-                    tint(Color(0x1E000000))
-                }
+            val hazeStyle = remember {
+                HazeStyle(
+                    backgroundColor = Color(0xFF0A0A0A),
+                    tint = HazeTint(Color(0x28000000)),
+                    blurRadius = 22.dp,
+                    noiseFactor = 0.04f,
+                )
             }
 
-            // Liquid Glass (Haze 2) pill when enabled; falls back cleanly to soft GPU glass when toggled off.
+            // Apple-style Liquid Glass pill: live GPU backdrop blur (Haze 1.6.10, API 31+)
+            // layered with inner lens refraction ring, whisper dispersion fringe, and tilt specular.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -169,23 +174,93 @@ fun PlaybackControls(
                     .then(
                         if (useLiquidGlass) {
                             Modifier
-                                .hazeGlass(
-                                    input = HazeInput.Sources(hazeState!!),
-                                    style = glassStyle,
-                                )
+                                .clip(pillShape)
+                                .hazeEffect(state = hazeState!!, style = hazeStyle)
                                 .drawBehind {
-                                    // Subtle directional grazing edge highlight (soft top, whisper bottom).
+                                    val r = CornerRadius(size.height * 0.5f, size.height * 0.5f)
                                     val strokePx = 0.85.dp.toPx()
                                     val half = strokePx * 0.5f
+                                    val innerInset = 1.6.dp.toPx()
+                                    val innerR = CornerRadius(
+                                        ((size.height - innerInset * 2f) * 0.5f).coerceAtLeast(0f),
+                                        ((size.height - innerInset * 2f) * 0.5f).coerceAtLeast(0f),
+                                    )
+                                    // 1. Subtle curved lens body lift (top brighter, center clear, soft bottom bounce)
                                     drawRoundRect(
                                         brush = Brush.verticalGradient(
-                                            0f to Color(0x2AFFFFFF),
-                                            0.5f to Color(0x0EFFFFFF),
-                                            1f to Color(0x1CFFFFFF),
+                                            0.0f to Color(0x1EFFFFFF),
+                                            0.38f to Color(0x06FFFFFF),
+                                            0.72f to Color(0x02FFFFFF),
+                                            1.0f to Color(0x12FFFFFF),
+                                        ),
+                                        size = size,
+                                        cornerRadius = r,
+                                    )
+                                    // 2. Tilt-driven moving specular caustic along the upper bevel (zero recomposition!)
+                                    val tilt = parallaxState?.tiltX?.floatValue?.coerceIn(-1f, 1f) ?: 0f
+                                    val specCenterX = size.width * (0.5f + tilt * 0.30f)
+                                    drawRoundRect(
+                                        brush = Brush.radialGradient(
+                                            colors = listOf(
+                                                Color(0x28FFFFFF),
+                                                Color(0x0AFFFFFF),
+                                                Color.Transparent,
+                                            ),
+                                            center = Offset(specCenterX, size.height * 0.08f),
+                                            radius = size.width * 0.42f,
+                                        ),
+                                        size = size,
+                                        cornerRadius = r,
+                                    )
+                                    // 3. Inner SDF-style refraction compression ring
+                                    drawRoundRect(
+                                        brush = Brush.verticalGradient(
+                                            0.0f to Color(0x24FFFFFF),
+                                            0.45f to Color(0x05FFFFFF),
+                                            1.0f to Color(0x16FFFFFF),
+                                        ),
+                                        topLeft = Offset(innerInset, innerInset),
+                                        size = Size(
+                                            (size.width - innerInset * 2f).coerceAtLeast(0f),
+                                            (size.height - innerInset * 2f).coerceAtLeast(0f),
+                                        ),
+                                        cornerRadius = innerR,
+                                        style = Stroke(width = 1.0.dp.toPx()),
+                                    )
+                                    // 4. Whisper-thin chromatic dispersion fringe on the outer bevel
+                                    drawRoundRect(
+                                        brush = Brush.linearGradient(
+                                            0.0f to Color(0x2278EAFF),
+                                            0.5f to Color.Transparent,
+                                            1.0f to Color(0x22D69CFF),
                                         ),
                                         topLeft = Offset(half, half),
-                                        size = Size((size.width - strokePx).coerceAtLeast(0f), (size.height - strokePx).coerceAtLeast(0f)),
-                                        cornerRadius = CornerRadius((size.height - strokePx) * 0.5f, (size.height - strokePx) * 0.5f),
+                                        size = Size(
+                                            (size.width - strokePx).coerceAtLeast(0f),
+                                            (size.height - strokePx).coerceAtLeast(0f),
+                                        ),
+                                        cornerRadius = CornerRadius(
+                                            ((size.height - strokePx) * 0.5f).coerceAtLeast(0f),
+                                            ((size.height - strokePx) * 0.5f).coerceAtLeast(0f),
+                                        ),
+                                        style = Stroke(width = strokePx),
+                                    )
+                                    // 5. Refined hairline outer grazing rim
+                                    drawRoundRect(
+                                        brush = Brush.verticalGradient(
+                                            0.0f to Color(0x36FFFFFF),
+                                            0.5f to Color(0x0FFFFFFF),
+                                            1.0f to Color(0x22FFFFFF),
+                                        ),
+                                        topLeft = Offset(half, half),
+                                        size = Size(
+                                            (size.width - strokePx).coerceAtLeast(0f),
+                                            (size.height - strokePx).coerceAtLeast(0f),
+                                        ),
+                                        cornerRadius = CornerRadius(
+                                            ((size.height - strokePx) * 0.5f).coerceAtLeast(0f),
+                                            ((size.height - strokePx) * 0.5f).coerceAtLeast(0f),
+                                        ),
                                         style = Stroke(width = strokePx),
                                     )
                                 }

@@ -104,6 +104,7 @@ import com.lyrq.app.core.MediaNotificationListener
 import com.lyrq.app.core.MediaState
 import com.lyrq.app.core.PlaybackClock
 import com.lyrq.app.core.QueueTrack
+import com.lyrq.app.core.extractVibrantAccent
 import com.lyrq.app.data.ArtworkRepository
 import com.lyrq.app.data.CacheManager
 import com.lyrq.app.data.LyricsRepository
@@ -140,6 +141,8 @@ fun HomeScreen() {
     val motionArtworkSource by SettingsStore.motionArtworkSource.collectAsStateWithLifecycle()
     val showBgInFullScreen by SettingsStore.showBackgroundInFullScreenArtwork.collectAsStateWithLifecycle()
     val upNextEnabled by SettingsStore.upNextEnabled.collectAsStateWithLifecycle()
+    val adaptiveAccentEnabled by SettingsStore.adaptiveAccentEnabled.collectAsStateWithLifecycle()
+    val colorBloomEnabled by SettingsStore.colorBloomEnabled.collectAsStateWithLifecycle()
     val providerOrder by SettingsStore.providerOrder.collectAsStateWithLifecycle()
     val fontSizeSp by SettingsStore.lyricsFontSize.collectAsStateWithLifecycle()
     val romanization by SettingsStore.romanizationEnabled.collectAsStateWithLifecycle()
@@ -556,6 +559,18 @@ fun HomeScreen() {
     }
 
     val displayArtwork = fetchedArtwork ?: mediaState.albumArt
+    var artworkAccent by remember { mutableStateOf<Color?>(null) }
+    LaunchedEffect(displayArtwork, adaptiveAccentEnabled, colorBloomEnabled) {
+        if ((!adaptiveAccentEnabled && !colorBloomEnabled) || displayArtwork == null) {
+            artworkAccent = null
+            return@LaunchedEffect
+        }
+        val extracted = withContext(Dispatchers.Default) {
+            extractVibrantAccent(displayArtwork)
+        }
+        artworkAccent = extracted
+    }
+    val uiAccent = if (adaptiveAccentEnabled) artworkAccent else null
 
     val handlePlayPause = {
         if (mediaState.isAdvancing) {
@@ -694,6 +709,8 @@ fun HomeScreen() {
             isPlaying = mediaState.isPlaying && isAppStarted,
             isAppActive = isAppStarted,
             parallaxState = parallaxState,
+            colorBloomEnabled = colorBloomEnabled,
+            bloomColor = artworkAccent,
         )
 
         // 1. Portrait UI layer (unmounts cleanly at 0.38 so GPU never blurs two LyricsViews simultaneously)
@@ -724,6 +741,7 @@ fun HomeScreen() {
                                 animatedEnabled = motionArtworkSource != MotionArtworkSource.OFF && !performanceMode,
                                 showBgInFullScreen = showBgInFullScreen,
                                 isCanvas = activeFullScreenIsCanvas,
+                                accentColor = uiAccent,
                                 onMotionError = {
                                     if (activeFullScreenIsCanvas) {
                                         ArtworkRepository.invalidateCanvasCache(context, mediaState.title, mediaState.artist)
@@ -831,6 +849,7 @@ fun HomeScreen() {
                                                 errorMessage = lyricsError,
                                                 controlsVisible = controlsVisible,
                                                 topFadeExtraDp = portraitUpNextFadeDp,
+                                                accentColor = uiAccent,
                                                 fontSizeSp = fontSizeSp,
                                                 romanizationEnabled = romanization,
                                                 performanceMode = performanceMode,
@@ -862,6 +881,7 @@ fun HomeScreen() {
                                                     controlsVisible = false
                                                     MediaNotificationListener.skipToQueueItem(track.id)
                                                 },
+                                                accentColor = uiAccent,
                                                 modifier = Modifier
                                                     .align(Alignment.TopCenter)
                                                     .fillMaxWidth(),
@@ -900,6 +920,7 @@ fun HomeScreen() {
                                             showLyricsSwitch = true
                                         },
                                         onResyncClick = handleResync,
+                                        accentColor = uiAccent,
                                         modifier = Modifier.align(Alignment.BottomCenter),
                                     )
                                 }
@@ -1019,6 +1040,7 @@ fun HomeScreen() {
                                 showLyricsSwitch = true
                             },
                             onResyncClick = handleResync,
+                            accentColor = uiAccent,
                             modifier = Modifier
                                 .weight(0.42f)
                                 .fillMaxHeight(),
@@ -1038,6 +1060,7 @@ fun HomeScreen() {
                             errorMessage = lyricsError,
                             controlsVisible = false,
                             alwaysFadeBottom = true,
+                            accentColor = uiAccent,
                             fontSizeSp = fontSizeSp,
                             romanizationEnabled = romanization,
                             performanceMode = performanceMode,
@@ -1364,6 +1387,7 @@ private fun LandscapeLeftPane(
     onSeekCommit: (Long) -> Unit,
     onLyricsSwitchClick: () -> Unit,
     onResyncClick: () -> Boolean,
+    accentColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val imageBitmap = remember(artwork) { artwork?.asImageBitmap() }
@@ -1556,6 +1580,7 @@ private fun LandscapeLeftPane(
             onSeekCommit = onSeekCommit,
             onLyricsSwitchClick = onLyricsSwitchClick,
             onResyncClick = onResyncClick,
+            accentColor = accentColor,
             compact = true,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1568,6 +1593,7 @@ private fun LandscapeLeftPane(
             artwork = nextQueueArtwork,
             visible = outroUpNextVisible,
             onClick = onUpNextClick,
+            accentColor = accentColor,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()

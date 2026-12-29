@@ -97,6 +97,7 @@ fun FullScreenArtwork(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     isCanvas: Boolean = false,
+    accentColor: Color? = null,
     onMotionError: (() -> Unit)? = null,
 ) {
     val isLive = animatedEnabled && !tallVideoUrl.isNullOrBlank()
@@ -574,6 +575,7 @@ fun FullScreenArtwork(
                 onNext = onNext,
                 onPrevious = onPrevious,
                 onSeekCommit = onSeekCommit,
+                accentColor = accentColor,
             )
         }
     }

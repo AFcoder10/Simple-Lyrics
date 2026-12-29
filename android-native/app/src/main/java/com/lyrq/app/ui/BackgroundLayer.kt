@@ -78,6 +78,8 @@ fun BackgroundLayer(
     isPlaying: Boolean,
     isAppActive: Boolean = true,
     parallaxState: ParallaxState? = null,
+    colorBloomEnabled: Boolean = false,
+    bloomColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     var processedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -86,6 +88,27 @@ fun BackgroundLayer(
     val grainShader = remember { buildGrainNoiseShader(256) }
     val internalParallax = remember { ParallaxState() }
     val activeParallax = parallaxState ?: internalParallax
+    val bloomProgress = remember { androidx.compose.animation.core.Animatable(1f) }
+    val bloomTint = remember { mutableStateOf<Color?>(null) }
+    var lastBloomArt by remember { mutableStateOf<Bitmap?>(artwork) }
+
+    LaunchedEffect(artwork, colorBloomEnabled, bloomColor, performanceMode) {
+        if (!colorBloomEnabled || performanceMode || artwork == null || artwork === lastBloomArt) {
+            if (artwork != null) lastBloomArt = artwork
+            return@LaunchedEffect
+        }
+        val tint = bloomColor ?: return@LaunchedEffect
+        lastBloomArt = artwork
+        bloomTint.value = tint
+        bloomProgress.snapTo(0f)
+        bloomProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 950,
+                easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+            ),
+        )
+    }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.DisposableEffect(parallaxEnabled, performanceMode, isAppActive, activeParallax) {
@@ -256,6 +279,30 @@ fun BackgroundLayer(
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = animatedScrim)),
             )
+        }
+
+        // Optional Song-Change Color Bloom: soft expanding radial wash (zero blur/Offscreen cost).
+        val activeBloomColor = bloomTint.value
+        if (colorBloomEnabled && !performanceMode && activeBloomColor != null && bloomProgress.value < 0.999f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val t = bloomProgress.value
+                val alpha = kotlin.math.sin(Math.PI * t).toFloat().coerceIn(0f, 1f) * 0.36f
+                if (alpha > 0.002f) {
+                    val maxDim = maxOf(size.width, size.height)
+                    val radius = maxDim * (0.14f + 1.05f * t)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                activeBloomColor.copy(alpha = alpha),
+                                activeBloomColor.copy(alpha = alpha * 0.42f),
+                                Color.Transparent,
+                            ),
+                            center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.42f),
+                            radius = radius.coerceAtLeast(1f),
+                        ),
+                    )
+                }
+            }
         }
 
         // Exact Flutter contrast vignette: center stays vivid, top/bottom lyrics stay crisp

@@ -332,6 +332,8 @@ private fun AppearanceSettingsPage(
     val motionSource by SettingsStore.motionArtworkSource.collectAsState()
     val showBgFullScreen by SettingsStore.showBackgroundInFullScreenArtwork.collectAsState()
     val upNextEnabled by SettingsStore.upNextEnabled.collectAsState()
+    val adaptiveAccent by SettingsStore.adaptiveAccentEnabled.collectAsState()
+    val colorBloom by SettingsStore.colorBloomEnabled.collectAsState()
     val perfMode by SettingsStore.performanceModeEnabled.collectAsState()
 
     Column(
@@ -376,6 +378,24 @@ private fun AppearanceSettingsPage(
                 iconColor = AccentTeal,
                 checked = upNextEnabled,
                 onCheckedChange = SettingsStore::setUpNextEnabled,
+            )
+            GroupDivider()
+            SettingsToggleRow(
+                title = "Adaptive Artwork Accent",
+                subtitle = "Subtly tint progress bar, countdown dots & Up Next",
+                icon = BadgeIcon.Palette,
+                iconColor = AccentPurple,
+                checked = adaptiveAccent,
+                onCheckedChange = SettingsStore::setAdaptiveAccentEnabled,
+            )
+            GroupDivider()
+            SettingsToggleRow(
+                title = "Song-Change Color Bloom",
+                subtitle = "Soft radial color wash when a new song starts",
+                icon = BadgeIcon.Motion,
+                iconColor = AccentPink,
+                checked = colorBloom,
+                onCheckedChange = SettingsStore::setColorBloomEnabled,
             )
         }
 
@@ -523,6 +543,7 @@ private fun BackgroundSettingsPage() {
 private fun LyricsSettingsPage() {
     val fontSize by SettingsStore.lyricsFontSize.collectAsState()
     val offsetMs by SettingsStore.lyricsOffsetMs.collectAsState()
+    val activeOutput by SettingsStore.activeAudioOutputLabel.collectAsState()
     val romanization by SettingsStore.romanizationEnabled.collectAsState()
 
     val clampedOffset = offsetMs.coerceIn(-1000, 1000)
@@ -596,6 +617,13 @@ private fun LyricsSettingsPage() {
         }
 
         SettingsSectionHeader("Timing Synchronization")
+        Text(
+            text = "Saved automatically for $activeOutput",
+            fontFamily = InterFont,
+            fontSize = 12.sp,
+            color = Color.White.copy(alpha = 0.48f),
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        )
         SettingsCardGroup {
             SettingsSliderRow(
                 label = "Lyrics Offset",
@@ -615,7 +643,7 @@ private fun LyricsSettingsPage() {
             val canReset = offsetMs != 0
             SettingsActionRow(
                 title = "Reset Timing Offset",
-                subtitle = if (canReset) "Restore default 0 ms sync" else "Already at 0 ms",
+                subtitle = if (canReset) "Restore 0 ms for $activeOutput" else "Already at 0 ms for $activeOutput",
                 icon = BadgeIcon.Reset,
                 iconColor = Color.White,
                 enabled = canReset,

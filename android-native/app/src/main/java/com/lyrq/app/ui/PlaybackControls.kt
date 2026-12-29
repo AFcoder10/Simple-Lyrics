@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -89,6 +90,7 @@ fun PlaybackControls(
     onSeekCommit: (Long) -> Unit,
     onLyricsSwitchClick: (() -> Unit)? = null,
     onResyncClick: (() -> Boolean)? = null,
+    accentColor: Color? = null,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -129,6 +131,7 @@ fun PlaybackControls(
                 activeProviderLabel = activeProviderLabel,
                 onInteraction = onInteraction,
                 onSeekCommit = onSeekCommit,
+                accentColor = accentColor,
                 compact = compact,
             )
 
@@ -240,6 +243,7 @@ private fun LiquidGlassSeekBar(
     activeProviderLabel: String?,
     onInteraction: () -> Unit,
     onSeekCommit: (Long) -> Unit,
+    accentColor: Color? = null,
     compact: Boolean = false,
 ) {
     val currentPosState = rememberUpdatedState(positionProvider)
@@ -359,9 +363,14 @@ private fun LiquidGlassSeekBar(
                     addRoundRect(RoundRect(0f, top, size.width, top + barH, r))
                 }
                 val fillW = (size.width * progress).coerceAtLeast(barH * 0.2f)
+                val fillTint = if (accentColor != null) {
+                    lerp(Color.White, accentColor, 0.55f)
+                } else {
+                    Color.White
+                }
                 clipPath(capsule) {
                     drawRect(
-                        color = Color.White.copy(alpha = if (isDragging) 1f else 0.92f),
+                        color = fillTint.copy(alpha = if (isDragging) 1f else 0.92f),
                         topLeft = barOffset,
                         size = Size(fillW, barH),
                     )

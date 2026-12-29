@@ -69,6 +69,7 @@ fun PortraitUpNextOverlay(
     artwork: Bitmap?,
     visible: Boolean,
     onClick: (QueueTrack) -> Unit,
+    accentColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     // Keep last track & artwork alive during fade-out so the exit never snaps blank.
@@ -135,7 +136,7 @@ fun PortraitUpNextOverlay(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 8.5.sp,
                     letterSpacing = 0.9.sp,
-                    color = Color.White.copy(alpha = 0.48f),
+                    color = accentColor?.copy(alpha = 0.88f) ?: Color.White.copy(alpha = 0.48f),
                     maxLines = 1,
                 )
                 FadingMarqueeText(
@@ -184,6 +185,7 @@ fun LandscapeUpNextCard(
     artwork: Bitmap?,
     visible: Boolean,
     onClick: (QueueTrack) -> Unit,
+    accentColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     // Keep last track & artwork alive during fade-out so the exit never snaps blank.
@@ -256,7 +258,7 @@ fun LandscapeUpNextCard(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 9.5.sp,
                         letterSpacing = 1.0.sp,
-                        color = Color.White.copy(alpha = 0.50f),
+                        color = accentColor?.copy(alpha = 0.88f) ?: Color.White.copy(alpha = 0.50f),
                         maxLines = 1,
                     )
                     FadingMarqueeText(

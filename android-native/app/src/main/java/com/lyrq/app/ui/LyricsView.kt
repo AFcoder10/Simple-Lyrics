@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -288,6 +289,7 @@ fun LyricsView(
     controlsVisible: Boolean,
     alwaysFadeBottom: Boolean = false,
     topFadeExtraDp: Dp = 0.dp,
+    accentColor: Color? = null,
     fontSizeSp: Float,
     romanizationEnabled: Boolean,
     performanceMode: Boolean,
@@ -668,6 +670,7 @@ fun LyricsView(
                         gapStart = prevEnd,
                         gapEnd = line.startTime,
                         hidden = manualScrollPause,
+                        accentColor = accentColor,
                     )
                 }
 
@@ -1276,6 +1279,7 @@ private fun InterludeDotsSlot(
     gapStart: Double,
     gapEnd: Double,
     hidden: Boolean,
+    accentColor: Color? = null,
 ) {
     val inGap by remember(gapStart, gapEnd, hidden) {
         derivedStateOf {
@@ -1290,11 +1294,13 @@ private fun InterludeDotsSlot(
         gapStart = gapStart,
         gapEnd = gapEnd,
         hidden = false,
+        accentColor = accentColor,
     )
 }
 
 /**
- * Exact Kotlin port of Flutter's _InterludeDots three-dot instrumental gap indicator.
+ * Three-dot instrumental gap indicator with a final-3s breathing countdown glow
+ * synced precisely to the upcoming vocal line.
  */
 @Composable
 private fun InterludeDots(
@@ -1302,6 +1308,7 @@ private fun InterludeDots(
     gapStart: Double,
     gapEnd: Double,
     hidden: Boolean,
+    accentColor: Color? = null,
 ) {
     if (hidden || posSeconds < gapStart || posSeconds >= gapEnd) return
     val fadeDuration = 0.45
@@ -1327,6 +1334,21 @@ private fun InterludeDots(
         0f
     }
 
+    // Countdown glow builds smoothly over the final 3.0s before the next vocal enters.
+    val remainingSec = (gapEnd - posSeconds).coerceAtLeast(0.0)
+    val countdownRaw = ((3.0 - remainingSec) / 3.0).coerceIn(0.0, 1.0).toFloat()
+    val countdownEase = 0.5f * (1f - cos(Math.PI * countdownRaw).toFloat())
+    val breath = if (countdownEase > 0.01f) {
+        (0.5f + 0.5f * sin(posSeconds * 6.0).toFloat()) * countdownEase
+    } else {
+        0f
+    }
+    val dotBaseColor = if (accentColor != null) {
+        lerp(Color.White, accentColor, 0.42f * (0.4f + 0.6f * countdownEase))
+    } else {
+        Color.White
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1344,8 +1366,9 @@ private fun InterludeDots(
                 val dotBrightness = ((animProgress - dotThreshold) / 0.33f).coerceIn(0f, 1f)
                 val lit = 1f - (1f - dotBrightness) * (1f - dotBrightness) * (1f - dotBrightness)
                 val pulse = sin(lit * Math.PI).toFloat() * 0.16f
-                val dotScale = 0.88f + 0.14f * lit + pulse
+                val dotScale = 0.88f + 0.14f * lit + pulse + 0.12f * breath
                 val bobY = sin((posSeconds * 2.6) - (i * 0.9)).toFloat() * 4.5f * rawOpacity
+                val glowAlpha = (0.18f + 0.82f * lit + 0.18f * breath).coerceAtMost(1f)
 
                 Box(
                     modifier = Modifier
@@ -1354,12 +1377,16 @@ private fun InterludeDots(
                             translationY = bobY
                             scaleX = dotScale
                             scaleY = dotScale
-                            shadowElevation = if (lit > 0.2f) 10f * lit * easedOpacity else 0f
+                            shadowElevation = if (lit > 0.2f || countdownEase > 0.1f) {
+                                (10f * lit + 10f * breath) * easedOpacity
+                            } else {
+                                0f
+                            }
                             shape = CircleShape
                             clip = false
                         }
                         .background(
-                            color = Color.White.copy(alpha = 0.18f + 0.82f * lit),
+                            color = dotBaseColor.copy(alpha = glowAlpha),
                             shape = CircleShape,
                         ),
                 )

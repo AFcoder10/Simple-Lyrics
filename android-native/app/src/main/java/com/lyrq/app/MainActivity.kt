@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lyrq.app.core.AudioOutputTracker
 import com.lyrq.app.core.MediaNotificationListener
 import com.lyrq.app.data.SettingsStore
 import com.lyrq.app.ui.AnimatedArtworkPreloader
@@ -30,6 +31,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SettingsStore.init(this)
+        AudioOutputTracker.start(this) { profile ->
+            SettingsStore.setActiveAudioOutput(profile.key, profile.label)
+        }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -55,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        AudioOutputTracker.stop()
         AnimatedArtworkPreloader.release()
     }
 }

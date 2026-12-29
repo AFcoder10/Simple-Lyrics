@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 enum class BackgroundStyle {
     SPINNING_BLUR,
@@ -41,6 +42,17 @@ object SettingsStore {
 
     private val _lyricsOffsetMs = MutableStateFlow(0)
     val lyricsOffsetMs: StateFlow<Int> = _lyricsOffsetMs.asStateFlow()
+
+    private val _activeAudioOutputKey = MutableStateFlow("speaker")
+    private val _activeAudioOutputLabel = MutableStateFlow("Phone Speaker")
+    val activeAudioOutputLabel: StateFlow<String> = _activeAudioOutputLabel.asStateFlow()
+    private val audioOutputOffsets = mutableMapOf<String, Int>()
+
+    private val _adaptiveAccentEnabled = MutableStateFlow(false)
+    val adaptiveAccentEnabled: StateFlow<Boolean> = _adaptiveAccentEnabled.asStateFlow()
+
+    private val _colorBloomEnabled = MutableStateFlow(false)
+    val colorBloomEnabled: StateFlow<Boolean> = _colorBloomEnabled.asStateFlow()
 
     private val _hapticLyricsEnabled = MutableStateFlow(false)
     val hapticLyricsEnabled: StateFlow<Boolean> = _hapticLyricsEnabled.asStateFlow()
@@ -127,6 +139,22 @@ object SettingsStore {
             _romanizationEnabled.value = prefs.getBoolean("romanization_enabled", true)
             _lyricsFontSize.value = prefs.getFloat("lyrics_font_size", 33f)
             _lyricsOffsetMs.value = prefs.getInt("lyrics_offset_ms", 0)
+            audioOutputOffsets.clear()
+            prefs.getString("lyrics_offset_by_output", null)?.let { raw ->
+                runCatching {
+                    val obj = JSONObject(raw)
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        audioOutputOffsets[k] = obj.optInt(k, 0).coerceIn(-1000, 1000)
+                    }
+                }
+            }
+            if (!audioOutputOffsets.containsKey("speaker") && _lyricsOffsetMs.value != 0) {
+                audioOutputOffsets["speaker"] = _lyricsOffsetMs.value
+            }
+            _adaptiveAccentEnabled.value = prefs.getBoolean("adaptive_accent_enabled", false)
+            _colorBloomEnabled.value = prefs.getBoolean("color_bloom_enabled", false)
             _hapticLyricsEnabled.value = prefs.getBoolean("haptic_lyrics_enabled", false)
             _hapticIntensity.value = prefs.getFloat("haptic_intensity", 0.5f)
             _wordToWordHapticsEnabled.value = prefs.getBoolean("word_to_word_haptics_enabled", true)
@@ -181,8 +209,36 @@ object SettingsStore {
     }
 
     fun setLyricsOffsetMs(value: Int) {
-        _lyricsOffsetMs.value = value
-        prefs.edit().putInt("lyrics_offset_ms", value).apply()
+        val clamped = value.coerceIn(-1000, 1000)
+        _lyricsOffsetMs.value = clamped
+        val key = _activeAudioOutputKey.value
+        audioOutputOffsets[key] = clamped
+        val json = JSONObject()
+        audioOutputOffsets.forEach { (k, v) -> json.put(k, v) }
+        prefs.edit()
+            .putInt("lyrics_offset_ms", clamped)
+            .putString("lyrics_offset_by_output", json.toString())
+            .apply()
+    }
+
+    fun setActiveAudioOutput(key: String, label: String) {
+        val cleanKey = key.trim().ifBlank { "speaker" }
+        _activeAudioOutputKey.value = cleanKey
+        _activeAudioOutputLabel.value = label.trim().ifBlank { "Phone Speaker" }
+        val saved = audioOutputOffsets[cleanKey] ?: 0
+        if (_lyricsOffsetMs.value != saved) {
+            _lyricsOffsetMs.value = saved
+        }
+    }
+
+    fun setAdaptiveAccentEnabled(value: Boolean) {
+        _adaptiveAccentEnabled.value = value
+        prefs.edit().putBoolean("adaptive_accent_enabled", value).apply()
+    }
+
+    fun setColorBloomEnabled(value: Boolean) {
+        _colorBloomEnabled.value = value
+        prefs.edit().putBoolean("color_bloom_enabled", value).apply()
     }
 
     fun setHapticLyricsEnabled(value: Boolean) {

@@ -401,6 +401,51 @@ fun HomeScreen() {
         visualPosMs = MediaNotificationListener.currentPositionMs()
     }
 
+    // Universal silent pre-line sync: wakes up ~350ms before EVERY upcoming line (including
+    // Line 1) and freshly reconciles with the active MediaController before vocals hit.
+    // Zero seekTo(), zero stutter, works identically across all players.
+    LaunchedEffect(lyricsData, mediaState.trackKey, mediaState.isAdvancing, isAppStarted) {
+        val data = lyricsData ?: return@LaunchedEffect
+        if (data.timingType == LyricsTimingType.NONE || !mediaState.isAdvancing || !isAppStarted) {
+            return@LaunchedEffect
+        }
+        val lineStartsMs = data.lines
+            .map { (it.startTime * 1000.0).toLong().coerceAtLeast(0L) }
+            .distinct()
+            .sorted()
+        if (lineStartsMs.isEmpty()) return@LaunchedEffect
+
+        var lastSyncedStartMs = Long.MIN_VALUE
+        var prevPosMs = Long.MIN_VALUE
+        while (true) {
+            val nowPosMs = (MediaNotificationListener.currentPositionMs() +
+                SettingsStore.lyricsOffsetMs.value + SettingsStore.playerOffsetMs.value)
+                .coerceAtLeast(0L)
+            if (prevPosMs != Long.MIN_VALUE && nowPosMs < prevPosMs - 500L) {
+                lastSyncedStartMs = Long.MIN_VALUE
+            }
+            prevPosMs = nowPosMs
+
+            val nextStartMs = lineStartsMs.firstOrNull { start ->
+                start != lastSyncedStartMs && start >= nowPosMs - 150L
+            }
+            if (nextStartMs == null) {
+                delay(1_000L)
+                continue
+            }
+
+            val wakeInMs = (nextStartMs - 350L - nowPosMs).coerceAtLeast(0L)
+            if (wakeInMs > 1_500L) {
+                delay(1_500L)
+                continue
+            }
+            if (wakeInMs > 0L) delay(wakeInMs)
+            MediaNotificationListener.syncBeforeLine()
+            lastSyncedStartMs = nextStartMs
+            visualPosMs = seekPreviewMs ?: MediaNotificationListener.currentPositionMs()
+        }
+    }
+
     // Frame-synced read of spicylyrics/mobile LyricClock (lock-free, zero Binder IPC, zero drift wars).
     LaunchedEffect(mediaState.isAdvancing, mediaState.isEmpty, isAppStarted) {
         if (mediaState.isEmpty || !isAppStarted) return@LaunchedEffect

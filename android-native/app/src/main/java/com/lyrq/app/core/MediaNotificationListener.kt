@@ -39,7 +39,9 @@ class MediaNotificationListener : NotificationListenerService() {
         private const val APPLE_MUSIC_PACKAGE = "com.apple.android.music"
         private const val SESSION_SWITCH_GRACE_MS = 2_000L
         private const val SEEK_POLL_INTERVAL_MS = 100L
-        private const val PERIODIC_CHECK_MS = 2_000L
+        private const val STARTUP_POLL_WINDOW_MS = 4_000L
+        private const val STARTUP_POLL_INTERVAL_MS = 250L
+        private const val PERIODIC_CHECK_MS = 1_000L
         private const val TRACK_REPORT_FRESH_MS = 1_000L
         private const val END_BUFFERING_MS = 2_000L
         private const val SEEK_CONFIRM_TIMEOUT_MS = 1_500L
@@ -86,6 +88,26 @@ class MediaNotificationListener : NotificationListenerService() {
             val pos = svc.lyricClock.positionAt(SystemClock.elapsedRealtime())
             val dur = _mediaState.value.durationMs
             return if (dur > 0L) pos.coerceIn(0L, dur) else pos.coerceAtLeast(0L)
+        }
+
+        /**
+         * Silent pre-line sync check: reads the active controller's live PlaybackState
+         * (no seekTo, zero audio stutter) so the clock is freshly anchored right before
+         * each upcoming line (including Line 1). Snaps cleanly inside the first 4s of a
+         * new track to eliminate even small startup offsets.
+         */
+        fun syncBeforeLine(): Boolean {
+            val svc = instance ?: return false
+            val ctrl = svc.activeController ?: return false
+            if (svc.pendingSeek != null) return false
+            val st = ctrl.playbackState ?: return false
+            val inStartup = (SystemClock.elapsedRealtime() - svc.trackStartedAtElapsedMs) < STARTUP_POLL_WINDOW_MS
+            val outcome = svc.reconcileClock(st, force = inStartup, snap = inStartup) ?: return false
+            if (abs(outcome.appliedMs) >= LyricClock.MIN_MOVE_MS) {
+                svc.publishState()
+                return true
+            }
+            return outcome.appliedMs != 0L
         }
 
         /**
@@ -185,6 +207,7 @@ class MediaNotificationListener : NotificationListenerService() {
     private var lastReportedTrackKey: String? = null
     private var lastReportedTrackIdentity: String? = null
     private var awaitingTrackReport = false
+    private var trackStartedAtElapsedMs = 0L
     private var resyncOnNextReport = false
     private var seekRefusedBy: String? = null
     private var listenerRegistered = false
@@ -193,8 +216,8 @@ class MediaNotificationListener : NotificationListenerService() {
         refreshSessions()
     }
 
-    // Simple spicylyrics/mobile heartbeat: checks the active controller every 2s while playing
-    // (100ms only during an active seek). Never fights LyricClock with rapid polling.
+    // Adaptive heartbeat for all sources: 250ms during the first 4s of any new song
+    // to lock in startup timing immediately, then 1s steady polling (100ms while seeking).
     private val syncPollRunnable = object : Runnable {
         override fun run() {
             val ctrl = activeController ?: return
@@ -208,14 +231,23 @@ class MediaNotificationListener : NotificationListenerService() {
                     publishState()
                 }
             }
-            mainHandler.postDelayed(this, PERIODIC_CHECK_MS)
+            mainHandler.postDelayed(this, nextPollIntervalMs())
+        }
+    }
+
+    private fun nextPollIntervalMs(): Long {
+        val sinceStart = SystemClock.elapsedRealtime() - trackStartedAtElapsedMs
+        return if (sinceStart in 0L until STARTUP_POLL_WINDOW_MS) {
+            STARTUP_POLL_INTERVAL_MS
+        } else {
+            PERIODIC_CHECK_MS
         }
     }
 
     private fun updateSyncPolling(stateCode: Int?) {
         mainHandler.removeCallbacks(syncPollRunnable)
         if (stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING) {
-            mainHandler.postDelayed(syncPollRunnable, PERIODIC_CHECK_MS)
+            mainHandler.postDelayed(syncPollRunnable, nextPollIntervalMs())
         }
     }
 
@@ -302,6 +334,7 @@ class MediaNotificationListener : NotificationListenerService() {
                 if (trackChanged) {
                     pendingSeek = null
                     mainHandler.removeCallbacks(seekPollRunnable)
+                    trackStartedAtElapsedMs = SystemClock.elapsedRealtime()
                 }
                 liveState?.let {
                     reconcileClock(it, force = true, trackChanged = trackChanged, snap = true)
@@ -545,6 +578,7 @@ class MediaNotificationListener : NotificationListenerService() {
             lastReportAt = 0L
             lastReportedTrackKey = trackKeyOf(selected.metadata)
             lastReportedTrackIdentity = trackIdentityOf(selected.metadata)
+            trackStartedAtElapsedMs = SystemClock.elapsedRealtime()
             selected.playbackState?.let { reconcileClock(it, force = true, snap = true) }
             Log.d(TAG, "Attached session -> ${selected.packageName} state=${selected.playbackState?.state} actions=${selected.playbackState?.actions}")
         }

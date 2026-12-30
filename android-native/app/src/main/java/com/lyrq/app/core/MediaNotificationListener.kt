@@ -221,9 +221,23 @@ class MediaNotificationListener : NotificationListenerService() {
                 return
             }
             if (pendingSeek == null) {
+                val now = SystemClock.elapsedRealtime()
                 val outcome = reconcileClock(st, force = false)
-                if (outcome != null && abs(outcome.appliedMs) >= LyricClock.MIN_MOVE_MS) {
-                    publishState()
+                if (outcome != null) {
+                    Log.d(
+                        "LyrqSync",
+                        "poll fresh state=${st.state} pos=${st.position} age=${now - st.lastPositionUpdateTime}ms " +
+                            "drift=${outcome.driftMs}ms applied=${outcome.appliedMs}ms clock=${lyricClock.positionAt(now)}",
+                    )
+                    if (abs(outcome.appliedMs) >= LyricClock.MIN_MOVE_MS) {
+                        publishState()
+                    }
+                } else {
+                    Log.d(
+                        "LyrqSync",
+                        "poll stale state=${st.state} pos=${st.position} age=${now - st.lastPositionUpdateTime}ms " +
+                            "clock=${lyricClock.positionAt(now)} dur=${activeController?.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L}",
+                    )
                 }
             }
             mainHandler.postDelayed(this, PERIODIC_CHECK_MS)
@@ -261,12 +275,21 @@ class MediaNotificationListener : NotificationListenerService() {
         if (!trackChanged && playback.state == PlaybackState.STATE_BUFFERING && lyricClock.isPlaying &&
             duration > 0L && playback.position >= duration - END_BUFFERING_MS
         ) {
+            Log.d(
+                "LyrqSync",
+                "endBuffering pkg=${activeController?.packageName} pos=${playback.position} dur=$duration clock=${lyricClock.positionAt(SystemClock.elapsedRealtime())}",
+            )
             endBufferingReport = report
             return null
         }
         val fresh = lyricClock.isFresh(report) && report != endBufferingReport
         val now = SystemClock.elapsedRealtime()
         if (trackChanged && (report == endBufferingReport || (!fresh && now - lastReportAt > TRACK_REPORT_FRESH_MS))) {
+            Log.d(
+                "LyrqSync",
+                "startTrack(0) pkg=${activeController?.packageName} state=${playback.state} pos=${playback.position} " +
+                    "age=${now - playback.lastPositionUpdateTime}ms fresh=$fresh endBuf=${report == endBufferingReport} sinceLast=${now - lastReportAt}ms",
+            )
             lyricClock.startTrack(now, speed, playing)
             awaitingTrackReport = true
             return null
@@ -275,7 +298,17 @@ class MediaNotificationListener : NotificationListenerService() {
         val firstOfTrack = awaitingTrackReport && fresh
         if (firstOfTrack) awaitingTrackReport = false
         if (fresh) lastReportAt = now
-        return lyricClock.onReport(report, now, snap = snap || firstOfTrack)
+        val beforeClock = lyricClock.positionAt(now)
+        val outcome = lyricClock.onReport(report, now, snap = snap || firstOfTrack)
+        Log.d(
+            "LyrqSync",
+            "report pkg=${activeController?.packageName} state=${playback.state} pos=${playback.position} " +
+                "age=${now - playback.lastPositionUpdateTime}ms speed=${playback.playbackSpeed} " +
+                "drift=${outcome.driftMs}ms applied=${outcome.appliedMs}ms bias=${outcome.biasMs}ms " +
+                "fresh=$fresh force=$force snap=${snap || firstOfTrack} tc=$trackChanged fot=$firstOfTrack " +
+                "before=$beforeClock after=${lyricClock.positionAt(now)} relayed=$relayed",
+        )
+        return outcome
     }
 
     private val seekPollRunnable = object : Runnable {
@@ -297,6 +330,15 @@ class MediaNotificationListener : NotificationListenerService() {
     private val sessionCallback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
             val key = trackKeyOf(metadata)
+            val st = activeController?.playbackState
+            val now = SystemClock.elapsedRealtime()
+            val mediaId = metadata?.description?.mediaId ?: metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+            val dur = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+            Log.d(
+                "LyrqSync",
+                "meta changed=${key != lastReportedTrackKey} key='$key' mediaId=$mediaId dur=$dur " +
+                    "state=${st?.state} pos=${st?.position} age=${st?.let { now - it.lastPositionUpdateTime }}ms clock=${lyricClock.positionAt(now)}",
+            )
             if (key != lastReportedTrackKey) {
                 lastReportedTrackKey = key
                 pendingSeek = null
@@ -316,6 +358,13 @@ class MediaNotificationListener : NotificationListenerService() {
                 if (lastReportedState != null) publishState()
                 return
             }
+            val now = SystemClock.elapsedRealtime()
+            Log.d(
+                "LyrqSync",
+                "cb state=${state.state} pos=${state.position} age=${now - state.lastPositionUpdateTime}ms " +
+                    "speed=${state.playbackSpeed} upd=${state.lastPositionUpdateTime} clock=${lyricClock.positionAt(now)} " +
+                    "pendingSeek=${pendingSeek != null}",
+            )
 
             if (state.state == PlaybackState.STATE_PLAYING || state.state in IN_BETWEEN_STATES) {
                 stickySinceMs = Long.MIN_VALUE / 2

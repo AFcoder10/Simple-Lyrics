@@ -18,14 +18,51 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Tokenless YouTube Music (InnerTube) catalog & stream client.
  * - Uses WEB_REMIX for clean music catalog metadata (home, search, albums, artists, playlists, radio).
- * - Uses direct-URL player clients (ANDROID_VR -> IOS -> ANDROID) for stream resolution
- *   without requiring JS signature decryption.
+ * - Fetches & caches anonymous visitorData + per-request cpn so direct-URL player clients
+ *   (VISIONOS -> ANDROID_VR -> IOS -> ANDROID) serve full playable streams without 403s.
  */
 class InnerTubeClient : MusicSource {
     override val sourceId: String = Track.INNERTUBE_SOURCE_ID
     override val displayName: String = "YouTube Music"
 
     private val streamCache = ConcurrentHashMap<String, StreamInfo>()
+
+    @Volatile
+    private var cachedVisitorData: String? = null
+
+    @Volatile
+    private var visitorDataFetchedAtMs: Long = 0L
+
+    private fun getVisitorData(): String? {
+        val now = System.currentTimeMillis()
+        val cached = cachedVisitorData
+        if (!cached.isNullOrBlank() && now - visitorDataFetchedAtMs < VISITOR_TTL_MS) {
+            return cached
+        }
+        val body = JSONObject().put(
+            "context",
+            JSONObject().put(
+                "client",
+                JSONObject()
+                    .put("clientName", "WEB")
+                    .put("clientVersion", "2.20250501.01.00"),
+            ),
+        )
+        val resp = runCatching {
+            HttpUtil.postJson(
+                url = "$BASE_YT_URL/visitor_id?prettyPrint=false",
+                jsonBody = body.toString(),
+                headers = mapOf("User-Agent" to WEB_USER_AGENT),
+            )
+        }.getOrNull() ?: return cached
+        if (!resp.isOk) return cached
+        val fresh = runCatching {
+            JSONObject(resp.body).optJSONObject("responseContext")?.optString("visitorData")
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return cached
+        cachedVisitorData = fresh
+        visitorDataFetchedAtMs = now
+        return fresh
+    }
 
     override suspend fun search(query: String, filter: SearchFilter): SearchResult =
         withContext(Dispatchers.IO) {
@@ -115,22 +152,29 @@ class InnerTubeClient : MusicSource {
 
         streamCache[videoId]?.takeIf { !it.isExpired }?.let { return@withContext it }
 
+        val visitorData = getVisitorData()
+        val cpn = generateCpn()
+
         for (client in PLAYER_CLIENTS) {
             val body = JSONObject()
-                .put("context", client.contextJson())
+                .put("context", client.contextJson(visitorData))
                 .put("videoId", videoId)
+                .put("cpn", cpn)
                 .put("contentCheckOk", true)
                 .put("racyCheckOk", true)
+            val headers = buildMap {
+                put("User-Agent", client.userAgent)
+                put("X-YouTube-Client-Name", client.headerClientName)
+                put("X-YouTube-Client-Version", client.version)
+                if (!visitorData.isNullOrBlank()) {
+                    put("X-Goog-Visitor-Id", visitorData)
+                }
+            }
             val resp = runCatching {
                 HttpUtil.postJson(
                     url = "${client.baseUrl}/player?prettyPrint=false",
                     jsonBody = body.toString(),
-                    headers = mapOf(
-                        "User-Agent" to client.userAgent,
-                        "X-YouTube-Client-Name" to client.headerClientName,
-                        "X-YouTube-Client-Version" to client.version,
-                        "Origin" to "https://music.youtube.com",
-                    ),
+                    headers = headers,
                 )
             }.getOrNull() ?: continue
             if (!resp.isOk) continue
@@ -152,12 +196,15 @@ class InnerTubeClient : MusicSource {
         val baseUrl: String,
         val extraClientFields: Map<String, Any> = emptyMap(),
     ) {
-        fun contextJson(): JSONObject {
+        fun contextJson(visitorData: String?): JSONObject {
             val client = JSONObject()
                 .put("clientName", name)
                 .put("clientVersion", version)
                 .put("hl", "en")
                 .put("gl", "US")
+            if (!visitorData.isNullOrBlank()) {
+                client.put("visitorData", visitorData)
+            }
             extraClientFields.forEach { (k, v) -> client.put(k, v) }
             return JSONObject().put("client", client)
         }
@@ -166,15 +213,36 @@ class InnerTubeClient : MusicSource {
     companion object {
         private const val BASE_MUSIC_URL = "https://music.youtube.com/youtubei/v1"
         private const val BASE_YT_URL = "https://www.youtube.com/youtubei/v1"
+        private const val VISITOR_TTL_MS = 60L * 60L * 1000L
+        private const val CPN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
 
+        private fun generateCpn(): String =
+            buildString(16) {
+                val rand = java.security.SecureRandom()
+                repeat(16) { append(CPN_CHARS[rand.nextInt(CPN_CHARS.length)]) }
+            }
+
         private val PLAYER_CLIENTS = listOf(
             PlayerClientSpec(
+                name = "VISIONOS",
+                version = "0.1",
+                headerClientName = "101",
+                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+                baseUrl = BASE_YT_URL,
+                extraClientFields = mapOf(
+                    "deviceMake" to "Apple",
+                    "deviceModel" to "RealityDevice14,1",
+                    "osName" to "visionOS",
+                    "osVersion" to "1.3.21O771",
+                ),
+            ),
+            PlayerClientSpec(
                 name = "ANDROID_VR",
-                version = "1.62.27",
+                version = "1.65.10",
                 headerClientName = "28",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 baseUrl = BASE_YT_URL,
                 extraClientFields = mapOf(
                     "deviceMake" to "Oculus",

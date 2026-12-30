@@ -42,7 +42,7 @@ class MediaNotificationListener : NotificationListenerService() {
         private const val PERIODIC_CHECK_MS = 2_000L
         private const val TRACK_REPORT_FRESH_MS = 1_000L
         private const val END_BUFFERING_MS = 2_000L
-        private const val SEEK_CONFIRM_TIMEOUT_MS = 4_000L
+        private const val SEEK_CONFIRM_TIMEOUT_MS = 1_500L
         private const val SEEK_CONFIRM_TOLERANCE_MS = 750L
 
         private val IN_BETWEEN_STATES = setOf(
@@ -202,6 +202,7 @@ class MediaNotificationListener : NotificationListenerService() {
     private var lastReportedState: Int? = null
     private var lastReportedSpeed = 1f
     private var lastReportedTrackKey: String? = null
+    private var lastReportedTrackIdentity: String? = null
     private var awaitingTrackReport = false
     private var lastBroadcastTime = 0L
     private var lastBroadcastPos = -1L
@@ -229,7 +230,7 @@ class MediaNotificationListener : NotificationListenerService() {
                         "poll fresh state=${st.state} pos=${st.position} age=${now - st.lastPositionUpdateTime}ms " +
                             "drift=${outcome.driftMs}ms applied=${outcome.appliedMs}ms clock=${lyricClock.positionAt(now)}",
                     )
-                    if (abs(outcome.appliedMs) >= LyricClock.MIN_MOVE_MS) {
+                    if (abs(outcome.appliedMs) >= LyricClock.LOCAL_MIN_MOVE_MS) {
                         publishState()
                     }
                 } else {
@@ -315,14 +316,19 @@ class MediaNotificationListener : NotificationListenerService() {
         override fun run() {
             val pending = pendingSeek ?: return
             val elapsed = SystemClock.elapsedRealtime() - pending.startedAtElapsedMs
-            val currentPos = currentExtrapolatedPositionMs(activeController?.playbackState)
+            val liveState = activeController?.playbackState
+            val currentPos = currentExtrapolatedPositionMs(liveState)
             val confirmed = currentPos >= 0L && abs(currentPos - pending.targetMs) <= SEEK_CONFIRM_TOLERANCE_MS
-            publishState()
             if (confirmed || elapsed >= SEEK_CONFIRM_TIMEOUT_MS) {
                 pendingSeek = null
+                if (liveState != null) {
+                    reconcileClock(liveState, force = true, snap = true)
+                }
+                publishState()
                 Log.d(TAG, "Seek finished target=${pending.targetMs} current=$currentPos confirmed=$confirmed elapsed=${elapsed}ms")
                 return
             }
+            publishState()
             mainHandler.postDelayed(this, SEEK_POLL_INTERVAL_MS)
         }
     }
@@ -330,43 +336,52 @@ class MediaNotificationListener : NotificationListenerService() {
     private val sessionCallback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
             val key = trackKeyOf(metadata)
-            val st = activeController?.playbackState
+            val identity = trackIdentityOf(metadata)
+            val liveState = activeController?.playbackState
             val now = SystemClock.elapsedRealtime()
             val mediaId = metadata?.description?.mediaId ?: metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
             val dur = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+            val identityChanged = identity != lastReportedTrackIdentity
             Log.d(
                 "LyrqSync",
-                "meta changed=${key != lastReportedTrackKey} key='$key' mediaId=$mediaId dur=$dur " +
-                    "state=${st?.state} pos=${st?.position} age=${st?.let { now - it.lastPositionUpdateTime }}ms clock=${lyricClock.positionAt(now)}",
+                "meta changed=${key != lastReportedTrackKey} idChanged=$identityChanged key='$key' mediaId=$mediaId dur=$dur " +
+                    "state=${liveState?.state} pos=${liveState?.position} age=${liveState?.let { now - it.lastPositionUpdateTime }}ms clock=${lyricClock.positionAt(now)}",
             )
-            if (key != lastReportedTrackKey) {
+            if (identityChanged) {
+                val trackChanged = key != lastReportedTrackKey
                 lastReportedTrackKey = key
-                pendingSeek = null
-                mainHandler.removeCallbacks(seekPollRunnable)
-                activeController?.playbackState?.let {
-                    reconcileClock(it, force = true, trackChanged = true, snap = true)
-                } ?: run {
+                lastReportedTrackIdentity = identity
+                if (trackChanged) {
+                    pendingSeek = null
+                    mainHandler.removeCallbacks(seekPollRunnable)
+                }
+                liveState?.let {
+                    reconcileClock(it, force = true, trackChanged = trackChanged, snap = true)
+                } ?: if (trackChanged) {
                     lyricClock.startTrack(SystemClock.elapsedRealtime(), 1f, false)
                     awaitingTrackReport = true
-                }
+                } else Unit
                 publishState()
             }
         }
 
         override fun onPlaybackStateChanged(state: PlaybackState?) {
-            if (state == null) {
+            // Always prefer the controller's live PlaybackState (age 0-2 ms in Media3)
+            // over the callback snapshot (which can be 30-90 ms stale on delivery).
+            val liveState = activeController?.playbackState ?: state
+            if (liveState == null) {
                 if (lastReportedState != null) publishState()
                 return
             }
             val now = SystemClock.elapsedRealtime()
             Log.d(
                 "LyrqSync",
-                "cb state=${state.state} pos=${state.position} age=${now - state.lastPositionUpdateTime}ms " +
-                    "speed=${state.playbackSpeed} upd=${state.lastPositionUpdateTime} clock=${lyricClock.positionAt(now)} " +
+                "cb state=${liveState.state} pos=${liveState.position} age=${now - liveState.lastPositionUpdateTime}ms " +
+                    "snapAge=${state?.let { now - it.lastPositionUpdateTime }}ms speed=${liveState.playbackSpeed} clock=${lyricClock.positionAt(now)} " +
                     "pendingSeek=${pendingSeek != null}",
             )
 
-            if (state.state == PlaybackState.STATE_PLAYING || state.state in IN_BETWEEN_STATES) {
+            if (liveState.state == PlaybackState.STATE_PLAYING || liveState.state in IN_BETWEEN_STATES) {
                 stickySinceMs = Long.MIN_VALUE / 2
                 mainHandler.removeCallbacks(sessionRecheck)
             } else {
@@ -377,17 +392,17 @@ class MediaNotificationListener : NotificationListenerService() {
 
             val pending = pendingSeek
             if (pending != null) {
-                val pos = currentExtrapolatedPositionMs(state)
+                val pos = currentExtrapolatedPositionMs(liveState)
                 if (pos >= 0L && abs(pos - pending.targetMs) <= SEEK_CONFIRM_TOLERANCE_MS) {
                     pendingSeek = null
                     mainHandler.removeCallbacks(seekPollRunnable)
-                    reconcileClock(state, force = true, snap = true)
+                    reconcileClock(liveState, force = true, snap = true)
                 }
                 publishState()
                 return
             }
 
-            reconcileClock(state)
+            reconcileClock(liveState)
             publishState()
         }
 
@@ -462,6 +477,7 @@ class MediaNotificationListener : NotificationListenerService() {
         lastArtKey = null
         cachedArt = null
         lastReportedTrackKey = null
+        lastReportedTrackIdentity = null
         lastReportedState = null
         lastBroadcastPos = -1L
     }
@@ -586,6 +602,7 @@ class MediaNotificationListener : NotificationListenerService() {
             awaitingTrackReport = false
             lastReportAt = 0L
             lastReportedTrackKey = trackKeyOf(selected.metadata)
+            lastReportedTrackIdentity = trackIdentityOf(selected.metadata)
             selected.playbackState?.let { reconcileClock(it, force = true, snap = true) }
             Log.d(TAG, "Attached session -> ${selected.packageName} state=${selected.playbackState?.state} actions=${selected.playbackState?.actions}")
         }
@@ -761,6 +778,20 @@ class MediaNotificationListener : NotificationListenerService() {
         return "$title|$artist"
     }
 
+    private fun trackIdentityOf(metadata: MediaMetadata?): String {
+        if (metadata == null) return ""
+        val mediaId = metadata.description?.mediaId ?: metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) ?: ""
+        val title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: ""
+        val artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: ""
+        val album = metadata.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
+        val dur = metadata.getLong(MediaMetadata.METADATA_KEY_DURATION)
+        return "$mediaId\u001f$title\u001f$artist\u001f$album\u001f$dur"
+    }
+
     private enum class TransportKind { PLAY, PAUSE, NEXT, PREVIOUS }
 
     private fun sendAppleMusicNotificationAction(kind: TransportKind): Boolean {
@@ -914,6 +945,8 @@ class MediaNotificationListener : NotificationListenerService() {
 
     private fun performSkipToQueueItem(id: Long) {
         val active = ensureActiveController() ?: return
+        awaitingTrackReport = true
+        updateSyncPolling(active.playbackState?.state ?: PlaybackState.STATE_PLAYING)
         Log.d(TAG, "transportControls.skipToQueueItem($id) -> ${active.packageName}")
         try {
             active.transportControls.skipToQueueItem(id)

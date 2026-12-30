@@ -87,7 +87,7 @@ class LyricClock(nowMs: Long) {
             }
             !report.relayed -> {
                 votes.clear()
-                if (abs(drift) >= MIN_MOVE_MS) drift else 0L
+                if (abs(drift) >= LOCAL_MIN_MOVE_MS) drift else 0L
             }
             !anchor.isPlaying -> {
                 votes.clear()
@@ -148,6 +148,7 @@ class LyricClock(nowMs: Long) {
             if (playing && !(reported > 0f)) 1f else reported
 
         const val MIN_MOVE_MS = 15L
+        const val LOCAL_MIN_MOVE_MS = 4L
         const val AGREE_MS = 30L
         const val JUMP_MS = 1_000L
         const val SONG_START_MS = 3_000L

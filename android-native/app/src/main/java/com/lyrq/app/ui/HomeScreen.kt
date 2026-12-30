@@ -154,7 +154,6 @@ fun HomeScreen() {
 
     var visualPosMs by remember { mutableLongStateOf(0L) }
     var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
-    var useLyricsOffset by remember { mutableStateOf(true) }
     var lastResyncAtMs by remember { mutableLongStateOf(0L) }
 
     var lyricsData by remember { mutableStateOf<LyricsData?>(null) }
@@ -379,7 +378,6 @@ fun HomeScreen() {
         if (stable) lastStableKey = mediaState.trackKey
 
         if (songChanged) {
-            useLyricsOffset = true
             tallArtworkUrl = null
             squareArtworkUrl = null
             canvasArtworkUrl = null
@@ -783,11 +781,9 @@ fun HomeScreen() {
                                                 trackKey = mediaState.trackKey,
                                                 lyricsData = lyricsData,
                                                 positionProvider = {
-                                                    if (useLyricsOffset) {
-                                                        (visualPosMs + lyricsOffsetMs).coerceAtLeast(0L)
-                                                    } else {
-                                                        visualPosMs
-                                                    }
+                                                    val _frame = visualPosMs
+                                                    val pos = seekPreviewMs ?: MediaNotificationListener.currentPositionMs()
+                                                    (pos + lyricsOffsetMs).coerceAtLeast(0L)
                                                 },
                                                 isLoading = lyricsLoading,
                                                 errorMessage = lyricsError,
@@ -810,9 +806,7 @@ fun HomeScreen() {
                                                         MediaNotificationListener.refreshState()
                                                     }
                                                 },
-                                                onLyricsInteraction = {
-                                                    useLyricsOffset = false
-                                                },
+                                                onLyricsInteraction = {},
                                                 modifier = Modifier.fillMaxSize(),
                                             )
 
@@ -993,11 +987,9 @@ fun HomeScreen() {
                             trackKey = mediaState.trackKey,
                             lyricsData = lyricsData,
                             positionProvider = {
-                                if (useLyricsOffset) {
-                                    (visualPosMs + lyricsOffsetMs).coerceAtLeast(0L)
-                                } else {
-                                    visualPosMs
-                                }
+                                val _frame = visualPosMs
+                                val pos = seekPreviewMs ?: MediaNotificationListener.currentPositionMs()
+                                (pos + lyricsOffsetMs).coerceAtLeast(0L)
                             },
                             isLoading = lyricsLoading,
                             errorMessage = lyricsError,
@@ -1019,9 +1011,7 @@ fun HomeScreen() {
                                     MediaNotificationListener.refreshState()
                                 }
                             },
-                            onLyricsInteraction = {
-                                useLyricsOffset = false
-                            },
+                            onLyricsInteraction = {},
                             modifier = Modifier
                                 .weight(0.58f)
                                 .fillMaxHeight()

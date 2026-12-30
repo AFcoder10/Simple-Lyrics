@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -55,27 +56,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.lyrq.player.core.AppContainer
 import com.lyrq.player.core.SearchFilter
-import com.lyrq.player.core.StreamInfo
 import com.lyrq.player.core.Track
 import com.lyrq.player.data.sources.AddonClient
 import com.lyrq.player.data.sources.AddonStore
-import com.lyrq.player.data.sources.InnerTubeClient
-import com.lyrq.player.data.sources.SourceResolver
 import com.lyrq.player.playback.PlayerService
+import com.lyrq.player.playback.RepeatMode
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AddonStore.init(this)
+        AppContainer.init(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -92,7 +90,7 @@ class MainActivity : ComponentActivity() {
                 ),
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0A0A0D)) {
-                    Phase1SourcePlayerScreen()
+                    Phase2QueuePlayerScreen()
                 }
             }
         }
@@ -100,36 +98,27 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Phase1SourcePlayerScreen() {
+private fun Phase2QueuePlayerScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val addons by AddonStore.addons.collectAsState()
-    val innerTube = remember { InnerTubeClient() }
-    val resolver = remember {
-        SourceResolver(
-            addonSourcesProvider = {
-                AddonStore.addons.value.filter { it.enabled }.map { AddonClient(it) }
-            },
-            fallbackSource = innerTube,
-        )
-    }
+    val queueState by AppContainer.queueManager.state.collectAsState()
+    val activeStream by AppContainer.activeStream.collectAsState()
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
+    var positionMs by remember { mutableLongStateOf(queueState.lastPositionMs) }
+    var durationMs by remember { mutableLongStateOf(queueState.currentTrack?.durationMs ?: 0L) }
     var scrubbingPos by remember { mutableStateOf<Long?>(null) }
 
     var searchQuery by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
-    var resolvingId by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var currentTrack by remember { mutableStateOf<Track?>(null) }
-    var currentStream by remember { mutableStateOf<StreamInfo?>(null) }
 
     var showAddonPanel by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
     var addonUrlInput by remember { mutableStateOf("") }
     var addonStatus by remember { mutableStateOf<String?>(null) }
 
@@ -192,6 +181,12 @@ private fun Phase1SourcePlayerScreen() {
         }
     }
 
+    val currentTrack = queueState.currentTrack
+    LaunchedEffect(currentTrack?.stableKey) {
+        val d = currentTrack?.durationMs ?: 0L
+        if (d > 0L) durationMs = d
+    }
+
     val shownPosMs = scrubbingPos ?: positionMs
     val progress = if (durationMs > 0L) (shownPosMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 
@@ -199,7 +194,7 @@ private fun Phase1SourcePlayerScreen() {
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
@@ -207,16 +202,21 @@ private fun Phase1SourcePlayerScreen() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column {
-                Text("Lyrq Player", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Lyrq Player", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 Text(
-                    "Phase 1 • InnerTube + ${addons.count { it.enabled }} Addons",
-                    fontSize = 12.sp,
+                    "Phase 2 • Gapless Queue • ${addons.count { it.enabled }} Addons",
+                    fontSize = 11.sp,
                     color = Color.White.copy(alpha = 0.55f),
                 )
             }
-            OutlinedButton(onClick = { showAddonPanel = !showAddonPanel }) {
-                Text(if (showAddonPanel) "Hide Addons" else "Addons (${addons.size})")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { showQueue = !showQueue }) {
+                    Text(if (showQueue) "Search" else "Queue (${queueState.items.size})", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { showAddonPanel = !showAddonPanel }) {
+                    Text("Addons (${addons.size})", fontSize = 12.sp)
+                }
             }
         }
 
@@ -278,129 +278,182 @@ private fun Phase1SourcePlayerScreen() {
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search songs (YouTube Music / Addons)") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            Button(
-                onClick = {
-                    val q = searchQuery.trim()
-                    if (q.isEmpty()) return@Button
-                    errorMsg = null
-                    searching = true
-                    scope.launch {
-                        val res = resolver.search(q, SearchFilter.SONGS)
-                        results = res.tracks
-                        searching = false
-                        if (res.tracks.isEmpty()) errorMsg = "No tracks found for \"$q\""
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFA2D48)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.height(52.dp),
+        if (!showQueue) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (searching) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, color = Color.White, modifier = Modifier.width(18.dp).height(18.dp))
-                } else {
-                    Text("Go")
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search songs (YouTube Music / Addons)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = {
+                        val q = searchQuery.trim()
+                        if (q.isEmpty()) return@Button
+                        errorMsg = null
+                        searching = true
+                        scope.launch {
+                            val res = AppContainer.sourceResolver.search(q, SearchFilter.SONGS)
+                            results = res.tracks
+                            searching = false
+                            if (res.tracks.isEmpty()) errorMsg = "No tracks found for \"$q\""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFA2D48)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(52.dp),
+                ) {
+                    if (searching) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, color = Color.White, modifier = Modifier.width(18.dp).height(18.dp))
+                    } else {
+                        Text("Go")
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF14141A), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Auto-radio", fontSize = 13.sp, color = Color.White)
+                    Switch(
+                        checked = queueState.autoRadioEnabled,
+                        onCheckedChange = { enabled -> PlayerService.instance?.setAutoRadioEnabled(enabled) ?: AppContainer.queueManager.setAutoRadioEnabled(enabled) },
+                    )
+                }
+                TextButton(onClick = { PlayerService.instance?.clearQueue() ?: AppContainer.queueManager.clear() }) {
+                    Text("Clear", color = Color(0xFFFF6B6B), fontSize = 12.sp)
                 }
             }
         }
 
         errorMsg?.let { Text(it, color = Color(0xFFFF6B6B), fontSize = 12.sp) }
 
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(results, key = { it.stableKey }) { track ->
-                val isCurrent = currentTrack?.stableKey == track.stableKey
-                val isResolving = resolvingId == track.stableKey
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            if (isCurrent) Color(0xFF23161C) else Color(0xFF14141A),
-                            RoundedCornerShape(12.dp),
-                        )
-                        .clickable {
-                            val c = controller ?: return@clickable
-                            errorMsg = null
-                            resolvingId = track.stableKey
-                            scope.launch {
-                                val stream = resolver.resolveStream(track)
-                                resolvingId = null
-                                if (stream == null) {
-                                    errorMsg = "Could not resolve stream for \"${track.title}\""
-                                    return@launch
-                                }
-                                currentTrack = track
-                                currentStream = stream
-                                durationMs = track.durationMs
-                                val item = MediaItem.Builder()
-                                    .setMediaId(track.stableKey)
-                                    .setUri(stream.url)
-                                    .setMediaMetadata(
-                                        MediaMetadata.Builder()
-                                            .setTitle(track.title)
-                                            .setArtist(track.artist)
-                                            .setAlbumTitle(track.album)
-                                            .build(),
-                                    )
-                                    .build()
-                                c.setMediaItem(item)
-                                c.prepare()
-                                c.play()
+        if (!showQueue) {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(results, key = { _, t -> t.stableKey }) { idx, track ->
+                    val isCurrent = currentTrack?.stableKey == track.stableKey
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                if (isCurrent) Color(0xFF23161C) else Color(0xFF14141A),
+                                RoundedCornerShape(12.dp),
+                            )
+                            .clickable {
+                                errorMsg = null
+                                PlayerService.instance?.playTracks(results, idx)
+                            }
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isCurrent) Color(0xFFFA2D48) else Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = buildString {
+                                    append(track.artist)
+                                    if (track.album.isNotBlank()) append(" • ${track.album}")
+                                    if (track.durationMs > 0L) append(" • ${formatTime(track.durationMs)}")
+                                },
+                                fontSize = 11.sp,
+                                color = Color.White.copy(alpha = 0.55f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row {
+                            TextButton(onClick = { PlayerService.instance?.playNext(track) }) {
+                                Text("Next", fontSize = 11.sp, color = Color.White.copy(alpha = 0.8f))
+                            }
+                            TextButton(onClick = { PlayerService.instance?.addToQueue(track) }) {
+                                Text("+Q", fontSize = 11.sp, color = Color(0xFFFA2D48))
                             }
                         }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isCurrent) Color(0xFFFA2D48) else Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = buildString {
-                                append(track.artist)
-                                if (track.album.isNotBlank()) append(" • ${track.album}")
-                                if (track.durationMs > 0L) append(" • ${formatTime(track.durationMs)}")
-                            },
-                            fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.55f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
-                    if (isResolving) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, color = Color(0xFFFA2D48), modifier = Modifier.width(18.dp).height(18.dp))
-                    } else if (isCurrent && currentStream != null) {
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(queueState.items, key = { idx, t -> "${idx}_${t.stableKey}" }) { idx, track ->
+                    val isCurrent = idx == queueState.currentIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                if (isCurrent) Color(0xFF23161C) else Color(0xFF14141A),
+                                RoundedCornerShape(12.dp),
+                            )
+                            .clickable { PlayerService.instance?.skipToQueueIndex(idx) }
+                            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = currentStream!!.qualityBadge,
+                            text = "${idx + 1}",
                             fontSize = 11.sp,
-                            color = Color(0xFFFA2D48),
-                            fontWeight = FontWeight.Medium,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (isCurrent) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.4f),
+                            modifier = Modifier.width(24.dp),
                         )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                fontSize = 13.sp,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isCurrent) Color(0xFFFA2D48) else Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = track.artist,
+                                fontSize = 11.sp,
+                                color = Color.White.copy(alpha = 0.5f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row {
+                            TextButton(
+                                onClick = { PlayerService.instance?.moveQueueItem(idx, idx - 1) },
+                                enabled = idx > 0,
+                            ) { Text("↑", fontSize = 13.sp) }
+                            TextButton(
+                                onClick = { PlayerService.instance?.moveQueueItem(idx, idx + 1) },
+                                enabled = idx < queueState.items.lastIndex,
+                            ) { Text("↓", fontSize = 13.sp) }
+                            TextButton(
+                                onClick = { PlayerService.instance?.removeQueueItem(idx) },
+                            ) { Text("×", fontSize = 14.sp, color = Color(0xFFFF6B6B)) }
+                        }
                     }
                 }
             }
         }
 
-        // Bottom live playback card with 0 ms internal ExoPlayer position + source badge
+        // Bottom live playback card with transport, shuffle, repeat & 0 ms ExoPlayer clock
         currentTrack?.let { t ->
             Column(
                 modifier = Modifier
@@ -417,22 +470,22 @@ private fun Phase1SourcePlayerScreen() {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(t.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${t.artist} • ${currentStream?.sourceName.orEmpty()} (${currentStream?.qualityBadge.orEmpty()})",
+                            buildString {
+                                append(t.artist)
+                                activeStream?.let { append(" • ${it.sourceName} (${it.qualityBadge})") }
+                            },
                             fontSize = 11.sp,
                             color = Color.White.copy(alpha = 0.6f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Button(
-                        onClick = {
-                            val c = controller ?: return@Button
-                            if (c.isPlaying) c.pause() else c.play()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                    ) {
-                        Text(if (buffering) "…" else if (isPlaying) "Pause" else "Play")
-                    }
+                    Text(
+                        "${queueState.currentIndex + 1}/${queueState.items.size}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.45f),
+                    )
                 }
                 Slider(
                     value = progress,
@@ -452,9 +505,50 @@ private fun Phase1SourcePlayerScreen() {
                     ),
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatTime(shownPosMs), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
-                    Text("${shownPosMs} ms (direct ExoPlayer)", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color.White.copy(alpha = 0.4f))
-                    Text(formatTime(durationMs), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
+                    Text(formatTime(shownPosMs), fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color.White.copy(alpha = 0.55f))
+                    Text("${shownPosMs} ms (ExoPlayer)", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color.White.copy(alpha = 0.4f))
+                    Text(formatTime(durationMs), fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = Color.White.copy(alpha = 0.55f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { PlayerService.instance?.toggleShuffle() }) {
+                        Text(
+                            "Shuf",
+                            fontSize = 12.sp,
+                            color = if (queueState.shuffleEnabled) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.6f),
+                            fontWeight = if (queueState.shuffleEnabled) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                    TextButton(onClick = { controller?.seekToPrevious() }) {
+                        Text("Prev", fontSize = 13.sp, color = Color.White)
+                    }
+                    Button(
+                        onClick = {
+                            val c = controller ?: return@Button
+                            if (c.isPlaying) c.pause() else c.play()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    ) {
+                        Text(if (buffering) "…" else if (isPlaying) "Pause" else "Play")
+                    }
+                    TextButton(onClick = { controller?.seekToNext() }) {
+                        Text("Next", fontSize = 13.sp, color = Color.White)
+                    }
+                    TextButton(onClick = { PlayerService.instance?.cycleRepeatMode() }) {
+                        Text(
+                            when (queueState.repeatMode) {
+                                RepeatMode.OFF -> "Rpt"
+                                RepeatMode.ALL -> "All"
+                                RepeatMode.ONE -> "One"
+                            },
+                            fontSize = 12.sp,
+                            color = if (queueState.repeatMode != RepeatMode.OFF) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.6f),
+                            fontWeight = if (queueState.repeatMode != RepeatMode.OFF) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
                 }
             }
         }

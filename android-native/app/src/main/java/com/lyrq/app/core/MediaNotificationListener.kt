@@ -119,15 +119,35 @@ class MediaNotificationListener : NotificationListenerService() {
         }
 
         /**
-         * Hard-resyncs LyricClock directly to the active MediaController's live PlaybackState.
-         * Returns true if the clock moved by >= LyricClock.MIN_MOVE_MS (15 ms).
+         * Exact spicylyrics/mobile resync(): on seekable players that haven't refused seeks,
+         * sends seekTo(currentPositionMs()) to force the player to re-anchor and emit a fresh
+         * PlaybackState report; otherwise snaps directly from the controller's live report.
          */
         fun resyncNow(): Boolean {
             val svc = instance ?: return false
+            val active = svc.activeController ?: return false
+            val seekable = ((active.playbackState?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO) != 0L
+            val bySeek = seekable && active.packageName != svc.seekRefusedBy && svc.lyricClock.isPlaying
+            val pos = currentPositionMs()
+            Log.d("LyrqSync", "resync: pkg=${active.packageName} clock=$pos bias=${svc.lyricClock.biasMs} bySeek=$bySeek")
+            if (bySeek) {
+                svc.performSeekTo(pos, resync = true)
+                return true
+            }
+            return resyncFromReports()
+        }
+
+        /**
+         * Silent report-only resync (used on ON_START / ON_RESUME and non-seekable players).
+         * Never sends transportControls.seekTo().
+         */
+        fun resyncFromReports(): Boolean {
+            val svc = instance ?: return false
             val ctrl = svc.activeController ?: return false
             val st = ctrl.playbackState ?: return false
-            val outcome = svc.reconcileClock(st, force = true, snap = true) ?: return false
-            return abs(outcome.appliedMs) >= LyricClock.MIN_MOVE_MS
+            svc.resyncOnNextReport = true
+            val outcome = svc.reconcileClock(st, force = true, snap = st.state == PlaybackState.STATE_PLAYING) ?: return false
+            return abs(outcome.appliedMs) >= LyricClock.LOCAL_MIN_MOVE_MS
         }
 
         fun forceRefreshState() {
@@ -184,6 +204,7 @@ class MediaNotificationListener : NotificationListenerService() {
     private data class PendingSeek(
         val targetMs: Long,
         val startedAtElapsedMs: Long,
+        val resync: Boolean = false,
     )
 
     private var mediaSessionManager: MediaSessionManager? = null
@@ -204,6 +225,8 @@ class MediaNotificationListener : NotificationListenerService() {
     private var lastReportedTrackKey: String? = null
     private var lastReportedTrackIdentity: String? = null
     private var awaitingTrackReport = false
+    private var resyncOnNextReport = false
+    private var seekRefusedBy: String? = null
     private var lastBroadcastTime = 0L
     private var lastBroadcastPos = -1L
     private var listenerRegistered = false
@@ -296,17 +319,19 @@ class MediaNotificationListener : NotificationListenerService() {
             return null
         }
         if (!force && !fresh) return null
+        val resyncNext = resyncOnNextReport && fresh && playing
+        if (resyncNext) resyncOnNextReport = false
         val firstOfTrack = awaitingTrackReport && fresh
         if (firstOfTrack) awaitingTrackReport = false
         if (fresh) lastReportAt = now
         val beforeClock = lyricClock.positionAt(now)
-        val outcome = lyricClock.onReport(report, now, snap = snap || firstOfTrack)
+        val outcome = lyricClock.onReport(report, now, snap = snap || resyncNext || firstOfTrack)
         Log.d(
             "LyrqSync",
             "report pkg=${activeController?.packageName} state=${playback.state} pos=${playback.position} " +
                 "age=${now - playback.lastPositionUpdateTime}ms speed=${playback.playbackSpeed} " +
                 "drift=${outcome.driftMs}ms applied=${outcome.appliedMs}ms bias=${outcome.biasMs}ms " +
-                "fresh=$fresh force=$force snap=${snap || firstOfTrack} tc=$trackChanged fot=$firstOfTrack " +
+                "fresh=$fresh force=$force snap=${snap || resyncNext || firstOfTrack} tc=$trackChanged fot=$firstOfTrack " +
                 "before=$beforeClock after=${lyricClock.positionAt(now)} relayed=$relayed",
         )
         return outcome
@@ -321,11 +346,17 @@ class MediaNotificationListener : NotificationListenerService() {
             val confirmed = currentPos >= 0L && abs(currentPos - pending.targetMs) <= SEEK_CONFIRM_TOLERANCE_MS
             if (confirmed || elapsed >= SEEK_CONFIRM_TIMEOUT_MS) {
                 pendingSeek = null
+                if (confirmed && pending.resync) {
+                    seekRefusedBy = null
+                } else if (!confirmed && pending.resync) {
+                    seekRefusedBy = activeController?.packageName
+                    resyncOnNextReport = activeController != null
+                }
                 if (liveState != null) {
                     reconcileClock(liveState, force = true, snap = true)
                 }
                 publishState()
-                Log.d(TAG, "Seek finished target=${pending.targetMs} current=$currentPos confirmed=$confirmed elapsed=${elapsed}ms")
+                Log.d(TAG, "Seek finished target=${pending.targetMs} current=$currentPos confirmed=$confirmed resync=${pending.resync} elapsed=${elapsed}ms")
                 return
             }
             publishState()
@@ -396,6 +427,7 @@ class MediaNotificationListener : NotificationListenerService() {
                 if (pos >= 0L && abs(pos - pending.targetMs) <= SEEK_CONFIRM_TOLERANCE_MS) {
                     pendingSeek = null
                     mainHandler.removeCallbacks(seekPollRunnable)
+                    if (pending.resync) seekRefusedBy = null
                     reconcileClock(liveState, force = true, snap = true)
                 }
                 publishState()
@@ -470,6 +502,7 @@ class MediaNotificationListener : NotificationListenerService() {
         pendingSeek = null
         endBufferingReport = null
         awaitingTrackReport = false
+        resyncOnNextReport = false
         lastReportAt = 0L
         lyricClock.reset(SystemClock.elapsedRealtime())
         mainHandler.removeCallbacks(seekPollRunnable)
@@ -917,14 +950,14 @@ class MediaNotificationListener : NotificationListenerService() {
         scheduleControlSync()
     }
 
-    private fun performSeekTo(positionMs: Long) {
+    private fun performSeekTo(positionMs: Long, resync: Boolean = false) {
         val active = activeController ?: ensureActiveController() ?: return
         val actions = active.playbackState?.actions ?: 0L
         val canSeek = (actions and PlaybackState.ACTION_SEEK_TO) != 0L
         val duration = (active.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L)
         val target = positionMs.coerceIn(0L, if (duration > 0L) duration else Long.MAX_VALUE)
 
-        Log.d(TAG, "transportControls.seekTo($target) -> ${active.packageName} canSeek=$canSeek actions=$actions")
+        Log.d(TAG, "transportControls.seekTo($target) -> ${active.packageName} canSeek=$canSeek actions=$actions resync=$resync")
         if (!canSeek) {
             Log.w(TAG, "${active.packageName} does not expose ACTION_SEEK_TO; skipping seek")
             return
@@ -932,7 +965,7 @@ class MediaNotificationListener : NotificationListenerService() {
 
         val now = SystemClock.elapsedRealtime()
         lyricClock.seekTo(target, now)
-        pendingSeek = PendingSeek(target, now)
+        pendingSeek = PendingSeek(target, now, resync = resync)
         mainHandler.removeCallbacks(seekPollRunnable)
         mainHandler.postDelayed(seekPollRunnable, SEEK_POLL_INTERVAL_MS)
 

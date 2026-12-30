@@ -335,11 +335,11 @@ fun HomeScreen() {
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     isAppStarted = true
-                    MediaNotificationListener.resyncNow()
+                    MediaNotificationListener.resyncFromReports()
                     visualPosMs = MediaNotificationListener.currentPositionMs()
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    MediaNotificationListener.resyncNow()
+                    MediaNotificationListener.resyncFromReports()
                     visualPosMs = MediaNotificationListener.currentPositionMs()
                     MediaNotificationListener.refreshState()
                 }

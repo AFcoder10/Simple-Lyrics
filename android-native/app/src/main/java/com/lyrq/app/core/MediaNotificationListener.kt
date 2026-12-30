@@ -42,6 +42,9 @@ class MediaNotificationListener : NotificationListenerService() {
         private const val PERIODIC_CHECK_MS = 2_000L
         private const val TRACK_REPORT_FRESH_MS = 1_000L
         private const val END_BUFFERING_MS = 2_000L
+        private const val AUTO_RESYNC_DELAY_MS = 1_200L
+        private const val AUTO_RESYNC_MIN_POS_MS = 400L
+        private const val AUTO_RESYNC_MAX_POS_MS = 12_000L
         private const val SEEK_CONFIRM_TIMEOUT_MS = 1_500L
         private const val SEEK_CONFIRM_TOLERANCE_MS = 750L
 
@@ -225,11 +228,56 @@ class MediaNotificationListener : NotificationListenerService() {
     private var lastReportedTrackKey: String? = null
     private var lastReportedTrackIdentity: String? = null
     private var awaitingTrackReport = false
+    private var autoResyncNeeded = false
+    private var autoResyncScheduled = false
     private var resyncOnNextReport = false
     private var seekRefusedBy: String? = null
     private var lastBroadcastTime = 0L
     private var lastBroadcastPos = -1L
     private var listenerRegistered = false
+
+    private val autoResyncRunnable = Runnable {
+        autoResyncScheduled = false
+        if (!autoResyncNeeded) return@Runnable
+        val active = activeController ?: return@Runnable
+        if (active.packageName != APPLE_MUSIC_PACKAGE || active.packageName == seekRefusedBy) {
+            autoResyncNeeded = false
+            return@Runnable
+        }
+        val st = active.playbackState ?: return@Runnable
+        if (st.state != PlaybackState.STATE_PLAYING || pendingSeek != null) return@Runnable
+        val canSeek = (st.actions and PlaybackState.ACTION_SEEK_TO) != 0L
+        if (!canSeek) {
+            autoResyncNeeded = false
+            return@Runnable
+        }
+        val pos = lyricClock.positionAt(SystemClock.elapsedRealtime())
+        if (pos !in AUTO_RESYNC_MIN_POS_MS..AUTO_RESYNC_MAX_POS_MS) {
+            autoResyncNeeded = false
+            return@Runnable
+        }
+        autoResyncNeeded = false
+        Log.d("LyrqSync", "autoResync: pkg=${active.packageName} seekTo($pos)")
+        performSeekTo(pos, resync = true)
+    }
+
+    private fun cancelAutoResync() {
+        autoResyncNeeded = false
+        autoResyncScheduled = false
+        mainHandler.removeCallbacks(autoResyncRunnable)
+    }
+
+    private fun maybeScheduleAutoResync(stateCode: Int?) {
+        if (!autoResyncNeeded || autoResyncScheduled) return
+        if (activeController?.packageName != APPLE_MUSIC_PACKAGE) {
+            autoResyncNeeded = false
+            return
+        }
+        if (stateCode == PlaybackState.STATE_PLAYING) {
+            autoResyncScheduled = true
+            mainHandler.postDelayed(autoResyncRunnable, AUTO_RESYNC_DELAY_MS)
+        }
+    }
 
     private val sessionRecheck = Runnable {
         refreshSessions()
@@ -385,6 +433,10 @@ class MediaNotificationListener : NotificationListenerService() {
                 if (trackChanged) {
                     pendingSeek = null
                     mainHandler.removeCallbacks(seekPollRunnable)
+                    cancelAutoResync()
+                    if (activeController?.packageName == APPLE_MUSIC_PACKAGE) {
+                        autoResyncNeeded = true
+                    }
                 }
                 liveState?.let {
                     reconcileClock(it, force = true, trackChanged = trackChanged, snap = true)
@@ -392,6 +444,7 @@ class MediaNotificationListener : NotificationListenerService() {
                     lyricClock.startTrack(SystemClock.elapsedRealtime(), 1f, false)
                     awaitingTrackReport = true
                 } else Unit
+                maybeScheduleAutoResync(liveState?.state)
                 publishState()
             }
         }
@@ -435,6 +488,7 @@ class MediaNotificationListener : NotificationListenerService() {
             }
 
             reconcileClock(liveState)
+            maybeScheduleAutoResync(liveState.state)
             publishState()
         }
 
@@ -502,6 +556,7 @@ class MediaNotificationListener : NotificationListenerService() {
         pendingSeek = null
         endBufferingReport = null
         awaitingTrackReport = false
+        cancelAutoResync()
         resyncOnNextReport = false
         lastReportAt = 0L
         lyricClock.reset(SystemClock.elapsedRealtime())
@@ -904,9 +959,11 @@ class MediaNotificationListener : NotificationListenerService() {
     private fun performPause() {
         val active = ensureActiveController() ?: return
         if (active.packageName == APPLE_MUSIC_PACKAGE && sendAppleMusicNotificationAction(TransportKind.PAUSE)) {
+            cancelAutoResync()
             scheduleControlSync()
             return
         }
+        cancelAutoResync()
         Log.d(TAG, "transportControls.pause() -> ${active.packageName}")
         try {
             active.transportControls.pause()
@@ -964,6 +1021,7 @@ class MediaNotificationListener : NotificationListenerService() {
         }
 
         val now = SystemClock.elapsedRealtime()
+        if (!resync) cancelAutoResync()
         lyricClock.seekTo(target, now)
         pendingSeek = PendingSeek(target, now, resync = resync)
         mainHandler.removeCallbacks(seekPollRunnable)

@@ -537,12 +537,20 @@ private fun LyricsSettingsPage(
 ) {
     val fontSize by SettingsStore.lyricsFontSize.collectAsState()
     val offsetMs by SettingsStore.lyricsOffsetMs.collectAsState()
+    val playerOffsetMs by SettingsStore.playerOffsetMs.collectAsState()
     val activeOutput by SettingsStore.activeAudioOutputLabel.collectAsState()
+    val activePlayer by SettingsStore.activePlayerLabel.collectAsState()
     val romanization by SettingsStore.romanizationEnabled.collectAsState()
     val providerOrder by SettingsStore.providerOrder.collectAsState()
     val disabledProviders by SettingsStore.disabledProviders.collectAsState()
     val enabledCount = providerOrder.count { it !in disabledProviders }
-    val offsetLabel = if (offsetMs > 0) "+$offsetMs ms" else "$offsetMs ms"
+    val totalOffsetMs = offsetMs + playerOffsetMs
+    val offsetLabel = if (totalOffsetMs > 0) "+$totalOffsetMs ms" else "$totalOffsetMs ms"
+    val syncSubtitle = if (playerOffsetMs != 0 && activePlayer != "No Player Active") {
+        "$activeOutput + $activePlayer"
+    } else {
+        "Saved automatically for $activeOutput"
+    }
 
     Column(
         modifier = Modifier
@@ -615,7 +623,7 @@ private fun LyricsSettingsPage(
         SettingsCardGroup {
             SettingsNavRow(
                 title = "Timing & Sync",
-                subtitle = "Saved automatically for $activeOutput",
+                subtitle = syncSubtitle,
                 icon = BadgeIcon.Speed,
                 iconColor = AccentAmber,
                 trailingText = offsetLabel,
@@ -638,9 +646,15 @@ private fun LyricsSettingsPage(
 @Composable
 private fun TimingSyncSettingsPage() {
     val offsetMs by SettingsStore.lyricsOffsetMs.collectAsState()
+    val playerOffsetMs by SettingsStore.playerOffsetMs.collectAsState()
     val activeOutput by SettingsStore.activeAudioOutputLabel.collectAsState()
+    val activePlayerPkg by SettingsStore.activePlayerPackage.collectAsState()
+    val activePlayerLabel by SettingsStore.activePlayerLabel.collectAsState()
     val clampedOffset = offsetMs.coerceIn(-1000, 1000)
+    val clampedPlayerOffset = playerOffsetMs.coerceIn(-1000, 1000)
     val offsetLabel = if (offsetMs > 0) "+$offsetMs ms" else "$offsetMs ms"
+    val playerOffsetLabel = if (playerOffsetMs > 0) "+$playerOffsetMs ms" else "$playerOffsetMs ms"
+    val hasPlayer = activePlayerPkg.isNotBlank()
 
     Column(
         modifier = Modifier
@@ -658,7 +672,7 @@ private fun TimingSyncSettingsPage() {
         )
         SettingsCardGroup {
             SettingsSliderRow(
-                label = "Lyrics Offset",
+                label = "Device Offset",
                 icon = BadgeIcon.Speed,
                 iconColor = AccentAmber,
                 value = clampedOffset.toFloat(),
@@ -674,7 +688,7 @@ private fun TimingSyncSettingsPage() {
             GroupDivider()
             val canReset = offsetMs != 0
             SettingsActionRow(
-                title = "Reset Timing Offset",
+                title = "Reset Device Offset",
                 subtitle = if (canReset) "Restore 0 ms for $activeOutput" else "Already at 0 ms for $activeOutput",
                 icon = BadgeIcon.Reset,
                 iconColor = Color.White,
@@ -682,8 +696,49 @@ private fun TimingSyncSettingsPage() {
                 onClick = { SettingsStore.setLyricsOffsetMs(0) },
             )
         }
+
+        Spacer(Modifier.height(14.dp))
+        SettingsSectionHeader("Per-Player Timing Offset")
+        Text(
+            text = if (hasPlayer) "Saved automatically for $activePlayerLabel" else "Start playing music in any app to tune it",
+            fontFamily = InterFont,
+            fontSize = 12.sp,
+            color = Color.White.copy(alpha = 0.48f),
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        )
+        SettingsCardGroup {
+            SettingsSliderRow(
+                label = "Player Offset",
+                icon = BadgeIcon.Speed,
+                iconColor = AccentCyan,
+                value = clampedPlayerOffset.toFloat(),
+                valueRange = -1000f..1000f,
+                steps = 79,
+                badgeWidth = 76.dp,
+                formattedValue = playerOffsetLabel,
+                onValueChange = { raw ->
+                    if (!hasPlayer) return@SettingsSliderRow
+                    val snapped = ((raw / 25f).roundToInt() * 25).coerceIn(-1000, 1000)
+                    SettingsStore.setPlayerOffsetMs(snapped)
+                },
+            )
+            GroupDivider()
+            val canResetPlayer = hasPlayer && playerOffsetMs != 0
+            SettingsActionRow(
+                title = "Reset Player Offset",
+                subtitle = when {
+                    !hasPlayer -> "No active player detected"
+                    canResetPlayer -> "Restore 0 ms for $activePlayerLabel"
+                    else -> "Already at 0 ms for $activePlayerLabel"
+                },
+                icon = BadgeIcon.Reset,
+                iconColor = Color.White,
+                enabled = canResetPlayer,
+                onClick = { SettingsStore.setPlayerOffsetMs(0) },
+            )
+        }
         SettingsInfoNote(
-            "Lyrq automatically remembers a separate timing offset for Bluetooth devices, USB audio, wired headphones, and your phone speaker.",
+            "Both offsets stack automatically (Device + Player). Use positive values (+ms) to make lyrics appear earlier, negative (-ms) for later.",
         )
         Spacer(Modifier.height(24.dp))
     }

@@ -298,7 +298,7 @@ fun LyricsView(
     hapticIntensity: Float = 0.5f,
     wordToWordHapticsEnabled: Boolean = true,
     onSeekMs: (Long) -> Unit,
-    onLyricsInteraction: () -> Unit,
+    onLyricsInteraction: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (isLoading) {

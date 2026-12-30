@@ -78,36 +78,6 @@ class MediaNotificationListener : NotificationListenerService() {
         }
 
         /**
-         * Reads the player's current live extrapolated playback time directly from the attached
-         * MediaController without triggering state broadcasts or clearing pending commands.
-         * Returns (positionMs, isAdvancing, durationMs, playbackRate, sampleTimeMs) or null.
-         */
-        fun readLivePosition(): LivePositionSample? {
-            val svc = instance ?: return null
-            val ctrl = svc.activeController ?: return null
-            val st = ctrl.playbackState ?: return null
-            val rawPos = st.position
-            if (rawPos < 0L) return null
-            val now = SystemClock.elapsedRealtime()
-            val speed = st.playbackSpeed
-            val advancing = st.state == PlaybackState.STATE_PLAYING && speed != 0f
-            val pos = if (advancing && st.lastPositionUpdateTime > 0L) {
-                rawPos + ((now - st.lastPositionUpdateTime).coerceAtLeast(0L) * speed).toLong()
-            } else {
-                rawPos
-            }
-            val duration = (ctrl.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
-            val clamped = if (duration > 0L) pos.coerceIn(0L, duration) else pos.coerceAtLeast(0L)
-            return LivePositionSample(
-                positionMs = clamped,
-                isAdvancing = advancing,
-                durationMs = duration,
-                playbackRate = speed,
-                sampleTimeMs = now,
-            )
-        }
-
-        /**
          * Reads the authoritative LyricClock position lock-free (zero Binder IPC, zero alloc).
          * Direct match with spicylyrics/mobile's ExternalPlaybackViewModel.currentPositionMs().
          */
@@ -146,7 +116,7 @@ class MediaNotificationListener : NotificationListenerService() {
             val st = ctrl.playbackState ?: return false
             svc.resyncOnNextReport = true
             val outcome = svc.reconcileClock(st, force = true, snap = st.state == PlaybackState.STATE_PLAYING) ?: return false
-            return abs(outcome.appliedMs) >= LyricClock.LOCAL_MIN_MOVE_MS
+            return abs(outcome.appliedMs) >= LyricClock.MIN_MOVE_MS
         }
 
         fun forceRefreshState() {
@@ -192,14 +162,6 @@ class MediaNotificationListener : NotificationListenerService() {
         }
     }
 
-    data class LivePositionSample(
-        val positionMs: Long,
-        val isAdvancing: Boolean,
-        val durationMs: Long,
-        val playbackRate: Float,
-        val sampleTimeMs: Long,
-    )
-
     private data class PendingSeek(
         val targetMs: Long,
         val startedAtElapsedMs: Long,
@@ -220,14 +182,11 @@ class MediaNotificationListener : NotificationListenerService() {
     private var endBufferingReport: LyricClock.Report? = null
     private var lastReportAt = 0L
     private var lastReportedState: Int? = null
-    private var lastReportedSpeed = 1f
     private var lastReportedTrackKey: String? = null
     private var lastReportedTrackIdentity: String? = null
     private var awaitingTrackReport = false
     private var resyncOnNextReport = false
     private var seekRefusedBy: String? = null
-    private var lastBroadcastTime = 0L
-    private var lastBroadcastPos = -1L
     private var listenerRegistered = false
 
     private val sessionRecheck = Runnable {
@@ -245,7 +204,7 @@ class MediaNotificationListener : NotificationListenerService() {
             }
             if (pendingSeek == null) {
                 val outcome = reconcileClock(st, force = false)
-                if (outcome != null && abs(outcome.appliedMs) >= LyricClock.LOCAL_MIN_MOVE_MS) {
+                if (outcome != null && abs(outcome.appliedMs) >= LyricClock.MIN_MOVE_MS) {
                     publishState()
                 }
             }
@@ -463,7 +422,6 @@ class MediaNotificationListener : NotificationListenerService() {
         lastReportedTrackKey = null
         lastReportedTrackIdentity = null
         lastReportedState = null
-        lastBroadcastPos = -1L
     }
 
     private fun ensureActiveSessionListener() {
@@ -636,9 +594,6 @@ class MediaNotificationListener : NotificationListenerService() {
         val sampleTimeMs = lyricClock.anchor.atMs
 
         lastReportedState = stateCode
-        lastReportedSpeed = speed
-        lastBroadcastTime = nowElapsed
-        lastBroadcastPos = pos
         updateSyncPolling(stateCode)
 
         val artKey = "$title|$artist"

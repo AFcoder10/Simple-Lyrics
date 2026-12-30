@@ -48,6 +48,15 @@ object SettingsStore {
     val activeAudioOutputLabel: StateFlow<String> = _activeAudioOutputLabel.asStateFlow()
     private val audioOutputOffsets = mutableMapOf<String, Int>()
 
+    private val _playerOffsetMs = MutableStateFlow(0)
+    val playerOffsetMs: StateFlow<Int> = _playerOffsetMs.asStateFlow()
+
+    private val _activePlayerPackage = MutableStateFlow("")
+    val activePlayerPackage: StateFlow<String> = _activePlayerPackage.asStateFlow()
+    private val _activePlayerLabel = MutableStateFlow("No Player Active")
+    val activePlayerLabel: StateFlow<String> = _activePlayerLabel.asStateFlow()
+    private val playerOffsets = mutableMapOf<String, Int>()
+
     private val _adaptiveAccentEnabled = MutableStateFlow(false)
     val adaptiveAccentEnabled: StateFlow<Boolean> = _adaptiveAccentEnabled.asStateFlow()
 
@@ -159,6 +168,19 @@ object SettingsStore {
             if (!audioOutputOffsets.containsKey("speaker") && _lyricsOffsetMs.value != 0) {
                 audioOutputOffsets["speaker"] = _lyricsOffsetMs.value
             }
+            playerOffsets.clear()
+            prefs.getString("lyrics_offset_by_player", null)?.let { raw ->
+                runCatching {
+                    val obj = JSONObject(raw)
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = obj.optInt(k, 0).coerceIn(-1000, 1000)
+                        if (v != 0) playerOffsets[k] = v
+                    }
+                }
+            }
+            _playerOffsetMs.value = _activePlayerPackage.value.takeIf { it.isNotBlank() }?.let { playerOffsets[it] } ?: 0
             _adaptiveAccentEnabled.value = prefs.getBoolean("adaptive_accent_enabled", false)
             _colorBloomEnabled.value = prefs.getBoolean("color_bloom_enabled", false)
             _colorBloomIntensity.value = prefs.getFloat("color_bloom_intensity", 0.70f).coerceIn(0.20f, 1.0f)
@@ -236,6 +258,37 @@ object SettingsStore {
         val saved = audioOutputOffsets[cleanKey] ?: 0
         if (_lyricsOffsetMs.value != saved) {
             _lyricsOffsetMs.value = saved
+        }
+    }
+
+    fun setPlayerOffsetMs(value: Int) {
+        val pkg = _activePlayerPackage.value.trim()
+        if (pkg.isBlank()) return
+        val clamped = value.coerceIn(-1000, 1000)
+        _playerOffsetMs.value = clamped
+        if (clamped == 0) {
+            playerOffsets.remove(pkg)
+        } else {
+            playerOffsets[pkg] = clamped
+        }
+        val json = JSONObject()
+        playerOffsets.forEach { (k, v) -> json.put(k, v) }
+        prefs.edit()
+            .putString("lyrics_offset_by_player", json.toString())
+            .apply()
+    }
+
+    fun setActivePlayer(packageName: String, label: String) {
+        val cleanPkg = packageName.trim()
+        _activePlayerPackage.value = cleanPkg
+        _activePlayerLabel.value = when {
+            cleanPkg.isBlank() -> "No Player Active"
+            label.isNotBlank() -> label.trim()
+            else -> cleanPkg
+        }
+        val saved = if (cleanPkg.isNotBlank()) playerOffsets[cleanPkg] ?: 0 else 0
+        if (_playerOffsetMs.value != saved) {
+            _playerOffsetMs.value = saved
         }
     }
 

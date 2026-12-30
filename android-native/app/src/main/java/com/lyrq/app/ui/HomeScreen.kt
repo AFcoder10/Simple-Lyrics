@@ -148,6 +148,7 @@ fun HomeScreen() {
     val fontSizeSp by SettingsStore.lyricsFontSize.collectAsStateWithLifecycle()
     val romanization by SettingsStore.romanizationEnabled.collectAsStateWithLifecycle()
     val lyricsOffsetMs by SettingsStore.lyricsOffsetMs.collectAsStateWithLifecycle()
+    val playerOffsetMs by SettingsStore.playerOffsetMs.collectAsStateWithLifecycle()
     val hapticEnabled by SettingsStore.hapticLyricsEnabled.collectAsStateWithLifecycle()
     val hapticIntensity by SettingsStore.hapticIntensity.collectAsStateWithLifecycle()
     val wordToWordHaptics by SettingsStore.wordToWordHapticsEnabled.collectAsStateWithLifecycle()
@@ -354,6 +355,21 @@ fun HomeScreen() {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Track active player app so per-player timing offsets (PlayerDelays) auto-switch cleanly.
+    LaunchedEffect(mediaState.packageName) {
+        val pkg = mediaState.packageName
+        val label = if (pkg.isBlank()) {
+            ""
+        } else {
+            runCatching {
+                context.packageManager.getApplicationLabel(
+                    context.packageManager.getApplicationInfo(pkg, 0),
+                ).toString()
+            }.getOrNull().orEmpty().ifBlank { pkg }
+        }
+        SettingsStore.setActivePlayer(pkg, label)
     }
 
     // Track-change state resets; authoritative timing lives inside MediaNotificationListener's LyricClock.
@@ -783,7 +799,7 @@ fun HomeScreen() {
                                                 positionProvider = {
                                                     val _frame = visualPosMs
                                                     val pos = seekPreviewMs ?: MediaNotificationListener.currentPositionMs()
-                                                    (pos + lyricsOffsetMs).coerceAtLeast(0L)
+                                                    (pos + lyricsOffsetMs + playerOffsetMs).coerceAtLeast(0L)
                                                 },
                                                 isLoading = lyricsLoading,
                                                 errorMessage = lyricsError,
@@ -806,7 +822,6 @@ fun HomeScreen() {
                                                         MediaNotificationListener.refreshState()
                                                     }
                                                 },
-                                                onLyricsInteraction = {},
                                                 modifier = Modifier.fillMaxSize(),
                                             )
 
@@ -989,7 +1004,7 @@ fun HomeScreen() {
                             positionProvider = {
                                 val _frame = visualPosMs
                                 val pos = seekPreviewMs ?: MediaNotificationListener.currentPositionMs()
-                                (pos + lyricsOffsetMs).coerceAtLeast(0L)
+                                (pos + lyricsOffsetMs + playerOffsetMs).coerceAtLeast(0L)
                             },
                             isLoading = lyricsLoading,
                             errorMessage = lyricsError,
@@ -1011,7 +1026,6 @@ fun HomeScreen() {
                                     MediaNotificationListener.refreshState()
                                 }
                             },
-                            onLyricsInteraction = {},
                             modifier = Modifier
                                 .weight(0.58f)
                                 .fillMaxHeight()

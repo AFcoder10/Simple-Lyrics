@@ -57,6 +57,12 @@ local.properties
 /android-native/local.properties
 /android-native/.idea/
 /android-native/.kotlin/
+/player-native/.gradle/
+/player-native/build/
+/player-native/app/build/
+/player-native/local.properties
+/player-native/.idea/
+/player-native/.kotlin/
 *.apk
 *.aab
 *.jks

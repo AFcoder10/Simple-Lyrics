@@ -100,6 +100,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lyrq.app.core.LyricsData
+import com.lyrq.app.core.LyricsTimingType
 import com.lyrq.app.core.MediaNotificationListener
 import com.lyrq.app.core.MediaState
 import com.lyrq.app.core.QueueTrack

@@ -157,6 +157,12 @@ fun HomeScreen() {
     var visualPosMs by remember { mutableLongStateOf(0L) }
     var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
     var lastResyncAtMs by remember { mutableLongStateOf(0L) }
+    // Mutes ONLY the per-player offset for the current song after a manual re-anchor
+    // (Resync button, pause/play, lyric tap, or progress-bar seek). Restores automatically on next song.
+    var playerOffsetMuted by remember { mutableStateOf(false) }
+    val effectivePlayerOffsetMs = if (playerOffsetMuted) 0 else playerOffsetMs
+    var trackChangedAtElapsedMs by remember { mutableLongStateOf(0L) }
+    var wasAdvancing by remember { mutableStateOf(false) }
 
     var lyricsData by remember { mutableStateOf<LyricsData?>(null) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -378,6 +384,7 @@ fun HomeScreen() {
         if (mediaState.isEmpty) {
             visualPosMs = 0L
             seekPreviewMs = null
+            playerOffsetMuted = false
             lyricsData = null
             lyricsError = null
             lyricsLoading = false
@@ -395,11 +402,28 @@ fun HomeScreen() {
         if (stable) lastStableKey = mediaState.trackKey
 
         if (songChanged) {
+            playerOffsetMuted = false
+            trackChangedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
             tallArtworkUrl = null
             squareArtworkUrl = null
             canvasArtworkUrl = null
         }
         visualPosMs = MediaNotificationListener.currentPositionMs()
+    }
+
+    // Re-enable live preview if the user actively adjusts Per-Player Offset or switches player apps.
+    LaunchedEffect(playerOffsetMs, mediaState.packageName) {
+        playerOffsetMuted = false
+    }
+
+    // Also mute per-player offset for the current song on external pause/play (e.g. inside Spotify/Apple Music),
+    // ignoring brief startup buffering within the first 2s of a new track.
+    LaunchedEffect(mediaState.isAdvancing, mediaState.trackKey) {
+        val elapsedSinceTrack = android.os.SystemClock.elapsedRealtime() - trackChangedAtElapsedMs
+        if (wasAdvancing && !mediaState.isAdvancing && !mediaState.isEmpty && elapsedSinceTrack > 2_000L) {
+            playerOffsetMuted = true
+        }
+        wasAdvancing = mediaState.isAdvancing
     }
 
     // Universal silent pre-line sync: wakes up ~350ms before EVERY upcoming line (including
@@ -419,8 +443,9 @@ fun HomeScreen() {
         var lastSyncedStartMs = Long.MIN_VALUE
         var prevPosMs = Long.MIN_VALUE
         while (true) {
+            val activePlayerTrim = if (playerOffsetMuted) 0 else SettingsStore.playerOffsetMs.value
             val nowPosMs = (MediaNotificationListener.currentPositionMs() +
-                SettingsStore.lyricsOffsetMs.value + SettingsStore.playerOffsetMs.value)
+                SettingsStore.lyricsOffsetMs.value + activePlayerTrim)
                 .coerceAtLeast(0L)
             if (prevPosMs != Long.MIN_VALUE && nowPosMs < prevPosMs - 500L) {
                 lastSyncedStartMs = Long.MIN_VALUE
@@ -596,6 +621,7 @@ fun HomeScreen() {
     val uiAccent = if (adaptiveAccentEnabled) artworkAccent else null
 
     val handlePlayPause = {
+        playerOffsetMuted = true
         MediaNotificationListener.togglePlayPause()
     }
     val handleNext = { MediaNotificationListener.next() }
@@ -606,6 +632,7 @@ fun HomeScreen() {
         visualPosMs = ms
     }
     val handleSeekCommit: (Long) -> Unit = { ms ->
+        playerOffsetMuted = true
         seekPreviewMs = null
         visualPosMs = ms
         MediaNotificationListener.seekTo(ms)
@@ -678,6 +705,7 @@ fun HomeScreen() {
             false
         } else {
             lastResyncAtMs = nowMs
+            playerOffsetMuted = true
             val moved = MediaNotificationListener.resyncNow()
             visualPosMs = MediaNotificationListener.currentPositionMs()
             moved
@@ -845,7 +873,7 @@ fun HomeScreen() {
                                                 positionProvider = {
                                                     val _frame = visualPosMs
                                                     val pos = seekPreviewMs ?: MediaNotificationListener.currentPositionMs()
-                                                    (pos + lyricsOffsetMs + playerOffsetMs).coerceAtLeast(0L)
+                                                    (pos + lyricsOffsetMs + effectivePlayerOffsetMs).coerceAtLeast(0L)
                                                 },
                                                 isLoading = lyricsLoading,
                                                 errorMessage = lyricsError,
@@ -861,6 +889,7 @@ fun HomeScreen() {
                                                 wordToWordHapticsEnabled = wordToWordHaptics,
                                                 onSeekMs = { target ->
                                                     registerInteraction()
+                                                    playerOffsetMuted = true
                                                     visualPosMs = target
                                                     MediaNotificationListener.seekTo(target)
                                                     scope.launch {
@@ -1050,7 +1079,7 @@ fun HomeScreen() {
                             positionProvider = {
                                 val _frame = visualPosMs
                                 val pos = seekPreviewMs ?: MediaNotificationListener.currentPositionMs()
-                                (pos + lyricsOffsetMs + playerOffsetMs).coerceAtLeast(0L)
+                                (pos + lyricsOffsetMs + effectivePlayerOffsetMs).coerceAtLeast(0L)
                             },
                             isLoading = lyricsLoading,
                             errorMessage = lyricsError,
@@ -1065,6 +1094,7 @@ fun HomeScreen() {
                             hapticIntensity = hapticIntensity,
                             wordToWordHapticsEnabled = wordToWordHaptics,
                             onSeekMs = { target ->
+                                playerOffsetMuted = true
                                 visualPosMs = target
                                 MediaNotificationListener.seekTo(target)
                                 scope.launch {

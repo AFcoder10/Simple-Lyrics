@@ -1,6 +1,9 @@
 package com.lyrq.player.data.sources
 
+import com.lyrq.player.core.Album
+import com.lyrq.player.core.Artist
 import com.lyrq.player.core.HomeShelf
+import com.lyrq.player.core.Playlist
 import com.lyrq.player.core.SearchFilter
 import com.lyrq.player.core.SearchResult
 import com.lyrq.player.core.StreamInfo
@@ -26,6 +29,15 @@ class SourceResolver(
 
     suspend fun getHomeShelves(): List<HomeShelf> =
         runCatching { fallbackSource.getHomeShelves() }.getOrDefault(emptyList())
+
+    suspend fun getAlbum(albumId: String): Album? =
+        runCatching { fallbackSource.getAlbum(albumId) }.getOrNull()
+
+    suspend fun getArtist(artistId: String): Artist? =
+        runCatching { fallbackSource.getArtist(artistId) }.getOrNull()
+
+    suspend fun getPlaylist(playlistId: String): Playlist? =
+        runCatching { fallbackSource.getPlaylist(playlistId) }.getOrNull()
 
     suspend fun getRadio(trackId: String): List<Track> =
         runCatching { fallbackSource.getRadio(trackId) }.getOrDefault(emptyList())

@@ -114,6 +114,21 @@ class InnerTubeClient : MusicSource {
         parseAlbumDetail(albumId, resp.body)
     }
 
+    override suspend fun getArtist(artistId: String): Artist? = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("context", webRemixContext())
+            .put("browseId", artistId)
+        val resp = runCatching {
+            HttpUtil.postJson(
+                url = "$BASE_MUSIC_URL/browse?prettyPrint=false",
+                jsonBody = body.toString(),
+                headers = webHeaders(),
+            )
+        }.getOrNull() ?: return@withContext null
+        if (!resp.isOk) return@withContext null
+        parseArtistDetail(artistId, resp.body)
+    }
+
     override suspend fun getPlaylist(playlistId: String): Playlist? = withContext(Dispatchers.IO) {
         val normalizedId = if (playlistId.startsWith("VL")) playlistId else "VL$playlistId"
         val body = JSONObject()
@@ -567,6 +582,69 @@ class InnerTubeClient : MusicSource {
             return Track(id = vid, title = title, artist = artist, durationMs = dur, artworkUrl = bestThumbnail(card.optJSONObject("thumbnail")))
         }
 
+        private fun parseArtistDetail(artistId: String, jsonText: String): Artist? {
+            val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+            val header = root.optJSONObject("header")?.optJSONObject("musicImmersiveHeaderRenderer")
+                ?: root.optJSONObject("header")?.optJSONObject("musicVisualHeaderRenderer")
+            val name = runsText(header?.optJSONObject("title")).ifBlank { "Artist" }
+            val subscribers = runsText(
+                header?.optJSONObject("subscriptionButton")
+                    ?.optJSONObject("subscribeButtonRenderer")
+                    ?.optJSONObject("subscriberCountText"),
+            ).ifBlank { null }
+            val artwork = bestThumbnail(header?.optJSONObject("thumbnail"))
+
+            val sections = root.optJSONObject("contents")
+                ?.optJSONObject("singleColumnBrowseResultsRenderer")
+                ?.optJSONArray("tabs")?.optJSONObject(0)
+                ?.optJSONObject("tabRenderer")?.optJSONObject("content")
+                ?.optJSONObject("sectionListRenderer")?.optJSONArray("contents")
+
+            val topSongs = mutableListOf<Track>()
+            val albums = mutableListOf<Album>()
+            val singles = mutableListOf<Album>()
+            if (sections != null) {
+                for (s in 0 until sections.length()) {
+                    val sec = sections.optJSONObject(s) ?: continue
+                    sec.optJSONObject("musicShelfRenderer")?.optJSONArray("contents")?.let { items ->
+                        for (i in 0 until items.length()) {
+                            val r = items.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
+                            val vid = r.optJSONObject("playlistItemData")?.optString("videoId")?.takeIf { it.isNotBlank() } ?: continue
+                            parseResponsiveTrack(r, vid)?.let { t ->
+                                topSongs.add(t.copy(artist = t.artist.ifBlank { name }, artistId = t.artistId ?: artistId))
+                            }
+                        }
+                    }
+                    sec.optJSONObject("musicCarouselShelfRenderer")?.let { carousel ->
+                        val title = runsText(
+                            carousel.optJSONObject("header")
+                                ?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
+                                ?.optJSONObject("title"),
+                        ).lowercase()
+                        val items = carousel.optJSONArray("contents") ?: return@let
+                        for (i in 0 until items.length()) {
+                            val r = items.optJSONObject(i)?.optJSONObject("musicTwoRowItemRenderer") ?: continue
+                            val item = parseTwoRowItem(r) as? ShelfItem.AlbumItem ?: continue
+                            if ("single" in title || "ep" in title) {
+                                singles.add(item.album.copy(artist = item.album.artist.ifBlank { name }, artistId = artistId))
+                            } else if ("album" in title || "release" in title) {
+                                albums.add(item.album.copy(artist = item.album.artist.ifBlank { name }, artistId = artistId))
+                            }
+                        }
+                    }
+                }
+            }
+            return Artist(
+                id = artistId,
+                name = name,
+                artworkUrl = artwork,
+                subscribers = subscribers,
+                topSongs = topSongs,
+                albums = albums,
+                singles = singles,
+            )
+        }
+
         private fun parseResponsiveTrack(renderer: JSONObject, videoId: String): Track? {
             val cols = renderer.optJSONArray("flexColumns") ?: return null
             val title = flexColumnText(cols, 0).ifBlank { return null }
@@ -578,11 +656,31 @@ class InnerTubeClient : MusicSource {
             val album = if (parts.size >= 3 || (parts.size == 2 && ':' !in parts[1])) parts[1] else ""
             val thumb = bestThumbnail(renderer.optJSONObject("thumbnail"))
             val explicit = renderer.optJSONArray("badges")?.toString()?.contains("EXPLICIT") == true
+
+            // Extract browseIds for "Go to Artist" and "Go to Album" actions.
+            var artistId: String? = null
+            var albumId: String? = null
+            val runs = cols.optJSONObject(1)
+                ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                ?.optJSONObject("text")?.optJSONArray("runs")
+            if (runs != null) {
+                for (i in 0 until runs.length()) {
+                    val browse = runs.optJSONObject(i)
+                        ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+                    val bid = browse.optString("browseId").takeIf { it.isNotBlank() } ?: continue
+                    val pt = browse.optJSONObject("browseEndpointContextSupportedConfigs")
+                        ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
+                    if (artistId == null && (pt.contains("ARTIST") || bid.startsWith("UC"))) artistId = bid
+                    if (albumId == null && (pt.contains("ALBUM") || bid.startsWith("MPREb_"))) albumId = bid
+                }
+            }
             return Track(
                 id = videoId,
                 title = title,
                 artist = artist,
                 album = album,
+                albumId = albumId,
+                artistId = artistId,
                 durationMs = parseDurationMs(durRaw),
                 artworkUrl = thumb,
                 explicit = explicit,

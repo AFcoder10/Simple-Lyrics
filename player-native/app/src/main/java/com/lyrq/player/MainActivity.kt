@@ -7,6 +7,13 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,12 +74,12 @@ import com.lyrq.player.ui.ArtistDetailScreen
 import com.lyrq.player.ui.HomeScreen
 import com.lyrq.player.ui.LyrqPlayerTheme
 import com.lyrq.player.ui.MiniPlayerPill
-import com.lyrq.player.ui.NowPlayingPreviewSheet
 import com.lyrq.player.ui.PlayerColors
 import com.lyrq.player.ui.PlaylistDetailScreen
 import com.lyrq.player.ui.QueueSheet
 import com.lyrq.player.ui.SearchScreen
 import com.lyrq.player.ui.TrackActionSheet
+import com.lyrq.player.ui.nowplaying.NowPlayingScreen
 import kotlinx.coroutines.launch
 
 private enum class MainTab(val label: String, val icon: ImageVector) {
@@ -334,6 +341,40 @@ private fun LyrqPlayerApp() {
                 },
             )
         }
+        // Full-bleed Now Playing overlay (no peeking headers, 0 ms drift direct ExoPlayer clock!)
+        val npEase = remember { CubicBezierEasing(0.32f, 0f, 0.22f, 1f) }
+        AnimatedVisibility(
+            visible = showNowPlaying && currentTrack != null,
+            enter = slideInVertically(tween(380, easing = npEase)) { it / 2 } + fadeIn(tween(260, easing = npEase)),
+            exit = slideOutVertically(tween(320, easing = npEase)) { it / 2 } + fadeOut(tween(220, easing = npEase)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            currentTrack?.let { track ->
+                NowPlayingScreen(
+                    track = track,
+                    queueState = queueState,
+                    activeStream = activeStream,
+                    isPlaying = isPlaying,
+                    durationMs = durationMs,
+                    positionProvider = { controller?.currentPosition?.coerceAtLeast(0L) ?: positionMs },
+                    onTogglePlay = {
+                        val c = controller ?: return@NowPlayingScreen
+                        if (c.isPlaying) c.pause() else c.play()
+                    },
+                    onNext = { controller?.seekToNext() },
+                    onPrevious = { controller?.seekToPrevious() },
+                    onSeekCommit = { target ->
+                        controller?.seekTo(target)
+                        positionMs = target
+                    },
+                    onJumpToQueueIndex = { idx -> PlayerService.instance?.skipToQueueIndex(idx) },
+                    onToggleShuffle = { PlayerService.instance?.toggleShuffle() },
+                    onCycleRepeat = { PlayerService.instance?.cycleRepeatMode() },
+                    onOpenQueue = { showQueueSheet = true },
+                    onDismiss = { showNowPlaying = false },
+                )
+            }
+        }
     }
 
     // Bottom Sheets
@@ -347,33 +388,6 @@ private fun LyrqPlayerApp() {
             onRemove = { idx -> PlayerService.instance?.removeQueueItem(idx) },
             onClear = { PlayerService.instance?.clearQueue() },
             onAutoRadioChanged = { enabled -> PlayerService.instance?.setAutoRadioEnabled(enabled) },
-        )
-    }
-
-    if (showNowPlaying && currentTrack != null) {
-        NowPlayingPreviewSheet(
-            track = currentTrack,
-            stream = activeStream,
-            isPlaying = isPlaying,
-            buffering = buffering,
-            positionMs = positionMs,
-            durationMs = durationMs,
-            shuffleEnabled = queueState.shuffleEnabled,
-            repeatMode = queueState.repeatMode,
-            onDismiss = { showNowPlaying = false },
-            onTogglePlay = {
-                val c = controller ?: return@NowPlayingPreviewSheet
-                if (c.isPlaying) c.pause() else c.play()
-            },
-            onPrev = { controller?.seekToPrevious() },
-            onNext = { controller?.seekToNext() },
-            onSeek = { target ->
-                controller?.seekTo(target)
-                positionMs = target
-            },
-            onToggleShuffle = { PlayerService.instance?.toggleShuffle() },
-            onCycleRepeat = { PlayerService.instance?.cycleRepeatMode() },
-            onOpenQueue = { showQueueSheet = true },
         )
     }
 

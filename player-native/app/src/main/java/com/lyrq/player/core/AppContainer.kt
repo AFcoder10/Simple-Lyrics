@@ -1,6 +1,7 @@
 package com.lyrq.player.core
 
 import android.content.Context
+import com.lyrq.player.data.SettingsStore
 import com.lyrq.player.data.sources.AddonClient
 import com.lyrq.player.data.sources.AddonStore
 import com.lyrq.player.data.sources.InnerTubeClient
@@ -42,6 +43,7 @@ object AppContainer {
             if (initialized) return
             val appCtx = context.applicationContext
             AddonStore.init(appCtx)
+            SettingsStore.init(appCtx)
             queueManager = QueueManager(SharedPrefsQueuePersistence(appCtx)).apply {
                 restore()
             }

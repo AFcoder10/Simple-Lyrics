@@ -45,7 +45,7 @@ fun MiniPlayerPill(
     track: Track,
     stream: StreamInfo?,
     isPlaying: Boolean,
-    progress: Float,
+    progressProvider: () -> Float,
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
@@ -92,7 +92,7 @@ fun MiniPlayerPill(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .fillMaxWidth(progressProvider().coerceIn(0f, 1f))
                         .height(2.dp)
                         .background(PlayerColors.Accent),
                 )

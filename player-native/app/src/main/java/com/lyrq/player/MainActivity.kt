@@ -208,7 +208,6 @@ private fun LyrqPlayerApp() {
         if (d > 0L) durationMs = d
     }
 
-    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hasMiniPlayer = currentTrack != null
     val contentBottomPadding = navBarBottom + 66.dp + if (hasMiniPlayer) 72.dp else 0.dp
@@ -321,7 +320,7 @@ private fun LyrqPlayerApp() {
                     track = track,
                     stream = activeStream,
                     isPlaying = isPlaying,
-                    progress = progress,
+                    progressProvider = { if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f },
                     onTogglePlay = {
                         val c = controller ?: return@MiniPlayerPill
                         if (c.isPlaying) c.pause() else c.play()
@@ -356,7 +355,7 @@ private fun LyrqPlayerApp() {
                     activeStream = activeStream,
                     isPlaying = isPlaying,
                     durationMs = durationMs,
-                    positionProvider = { controller?.currentPosition?.coerceAtLeast(0L) ?: positionMs },
+                    positionProvider = { positionMs },
                     onTogglePlay = {
                         val c = controller ?: return@NowPlayingScreen
                         if (c.isPlaying) c.pause() else c.play()

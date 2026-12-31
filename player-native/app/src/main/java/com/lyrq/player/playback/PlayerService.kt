@@ -26,10 +26,16 @@ import androidx.media3.session.MediaSessionService
 import com.lyrq.player.MainActivity
 import com.lyrq.player.core.AppContainer
 import com.lyrq.player.core.Track
+import com.lyrq.player.data.sources.LocalAudioScanner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
@@ -51,6 +57,13 @@ class PlayerService : MediaSessionService() {
     private var isFetchingRadio = false
     private val retriedKeys = HashSet<String>()
     private var suppressQueueListener = false
+    private var sleepTimerJob: Job? = null
+
+    private val _skipSilenceEnabled = MutableStateFlow(false)
+    val skipSilenceEnabled: StateFlow<Boolean> = _skipSilenceEnabled.asStateFlow()
+
+    private val _sleepRemainingMs = MutableStateFlow(0L)
+    val sleepRemainingMs: StateFlow<Long> = _sleepRemainingMs.asStateFlow()
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -71,6 +84,11 @@ class PlayerService : MediaSessionService() {
                 ?: throw IOException("Missing track key in $uri")
             val track = AppContainer.queueManager.findTrack(key)
                 ?: throw IOException("Track not in queue: $key")
+
+            // Play device-local MediaStore files directly via content:// URI.
+            if (track.sourceId == LocalAudioScanner.LOCAL_SOURCE_ID && !track.streamUrl.isNullOrBlank()) {
+                return@Factory dataSpec.buildUpon().setUri(Uri.parse(track.streamUrl)).build()
+            }
 
             // Play downloaded files instantly offline with zero network usage.
             AppContainer.downloadManager.getLocalFile(key)?.let { localFile ->
@@ -380,6 +398,43 @@ class PlayerService : MediaSessionService() {
         AppContainer.queueManager.setAutoRadioEnabled(enabled)
         if (enabled) maybeFetchRadio()
     }
+
+    @OptIn(UnstableApi::class)
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        runOnMain {
+            _skipSilenceEnabled.value = enabled
+            exoPlayer?.skipSilenceEnabled = enabled
+        }
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _sleepRemainingMs.value = 0L
+            return
+        }
+        val endAt = System.currentTimeMillis() + minutes * 60_000L
+        _sleepRemainingMs.value = minutes * 60_000L
+        sleepTimerJob = serviceScope.launch {
+            while (true) {
+                val left = (endAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                _sleepRemainingMs.value = left
+                if (left <= 0L) {
+                    exoPlayer?.pause()
+                    break
+                }
+                delay(1_000L)
+            }
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _sleepRemainingMs.value = 0L
+    }
+
+    fun audioSessionId(): Int = exoPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
 
     private fun handlePrevious() {
         val player = exoPlayer ?: return

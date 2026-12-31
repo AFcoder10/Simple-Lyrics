@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,6 +81,7 @@ import com.lyrq.player.ui.PlayerColors
 import com.lyrq.player.ui.PlaylistDetailScreen
 import com.lyrq.player.ui.QueueSheet
 import com.lyrq.player.ui.SearchScreen
+import com.lyrq.player.ui.SettingsScreen
 import com.lyrq.player.ui.TrackActionSheet
 import com.lyrq.player.ui.nowplaying.NowPlayingScreen
 import kotlinx.coroutines.launch
@@ -130,6 +130,7 @@ private fun LyrqPlayerApp() {
     var showQueueSheet by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showAddonsSheet by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
     var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
 
@@ -284,7 +285,7 @@ private fun LyrqPlayerApp() {
                         onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
                         onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
                         onOpenPlaylist = { detailStack.add(DetailRoute.PlaylistPage(it)) },
-                        onOpenAddons = { showAddonsSheet = true },
+                        onOpenAddons = { showSettings = true },
                         onTrackMore = { actionTrack = it },
                     )
                     MainTab.SEARCH -> SearchScreen(
@@ -303,7 +304,7 @@ private fun LyrqPlayerApp() {
                         onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
                         onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
                         onOpenLocalPlaylist = { detailStack.add(DetailRoute.LocalPlaylistPage(it)) },
-                        onOpenAddons = { showAddonsSheet = true },
+                        onOpenAddons = { showSettings = true },
                         onTrackMore = { actionTrack = it },
                     )
                 }
@@ -395,6 +396,19 @@ private fun LyrqPlayerApp() {
                     onDismiss = { showNowPlaying = false },
                 )
             }
+        }
+        // Full-bleed Settings overlay
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = slideInVertically(tween(320, easing = npEase)) { it / 4 } + fadeIn(tween(220, easing = npEase)),
+            exit = slideOutVertically(tween(260, easing = npEase)) { it / 4 } + fadeOut(tween(180, easing = npEase)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            SettingsScreen(
+                onOpenAddons = { showAddonsSheet = true },
+                onPlayLocalTracks = { tracks, idx -> playTracks(tracks, idx, false) },
+                onClose = { showSettings = false },
+            )
         }
     }
 

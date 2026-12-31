@@ -1,6 +1,7 @@
 package com.lyrq.player.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +14,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -37,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +57,8 @@ import com.lyrq.player.core.AppContainer
 import com.lyrq.player.core.Artist
 import com.lyrq.player.core.Track
 import com.lyrq.player.data.library.PlaylistEntity
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.launch
 
 private enum class LibraryTab(val label: String) {
@@ -75,6 +80,7 @@ private enum class TrackSort(val label: String) {
 
 @Composable
 fun LibraryScreen(
+    hazeState: HazeState? = null,
     currentTrackKey: String?,
     bottomPadding: Dp,
     onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
@@ -85,6 +91,8 @@ fun LibraryScreen(
     onTrackMore: (Track) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val blurOn = LocalLiveBlurEnabled.current
+    val listState = rememberLazyListState()
     var activeTab by remember { mutableStateOf(LibraryTab.PLAYLISTS) }
     var sort by remember { mutableStateOf(TrackSort.RECENT) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -106,111 +114,115 @@ fun LibraryScreen(
             TrackSort.ARTIST -> likedTracks.sortedBy { it.artist.lowercase() }
         }
     }
-
     val totalDownloadBytes = remember(downloads) { downloads.sumOf { it.sizeBytes } }
 
-    Column(modifier = Modifier.fillMaxSize().padding(top = 12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("Library", style = MaterialTheme.typography.headlineLarge, color = PlayerColors.TextPrimary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { showCreateDialog = true },
-                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(PlayerColors.SurfaceElevated),
-                ) {
-                    Icon(AppIcons.Plus, contentDescription = "New playlist", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
-                IconButton(
-                    onClick = onOpenAddons,
-                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(PlayerColors.SurfaceElevated),
-                ) {
-                    Icon(AppIcons.Settings, contentDescription = "Sources & Addons", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
+    val headerBlurFraction by remember {
+        derivedStateOf {
+            when {
+                listState.firstVisibleItemIndex > 0 -> 1f
+                else -> (listState.firstVisibleItemScrollOffset / 100f).coerceIn(0f, 1f)
             }
         }
+    }
 
-        Spacer(Modifier.height(12.dp))
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(LibraryTab.entries) { tab ->
-                val selected = tab == activeTab
-                Text(
-                    text = tab.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (selected) PlayerColors.Bg else PlayerColors.TextSecondary,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (selected) Color.White else PlayerColors.SurfaceElevated)
-                        .clickable { activeTab = tab }
-                        .padding(horizontal = 15.dp, vertical = 8.dp),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
+    Box(modifier = Modifier.fillMaxSize().background(PlayerColors.Bg)) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .let { if (hazeState != null) it.hazeSource(hazeState) else it },
+            contentPadding = PaddingValues(top = 68.dp, bottom = bottomPadding + 24.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            item("lib_filters") {
+                FilterPillRow(
+                    labels = LibraryTab.entries.map { it.label },
+                    selectedIndex = activeTab.ordinal,
+                    onSelect = { activeTab = LibraryTab.entries[it] },
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+
             when (activeTab) {
                 LibraryTab.PLAYLISTS -> {
-                    item("liked_shortcut") {
+                    item("liked_row") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(PlayerColors.Accent.copy(alpha = 0.16f))
                                 .clickable { activeTab = LibraryTab.LIKED }
-                                .padding(14.dp),
+                                .padding(horizontal = LayoutTokens.PageGutter, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
-                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(PlayerColors.Accent),
+                                modifier = Modifier
+                                    .size(LayoutTokens.RowArtSize)
+                                    .clip(RoundedCornerShape(LayoutTokens.RowArtRadius))
+                                    .background(PlayerColors.SurfaceElevated)
+                                    .thumbnailBorder(RoundedCornerShape(LayoutTokens.RowArtRadius)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(AppIcons.HeartFilled, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                Icon(AppIcons.HeartFilled, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
                             }
                             Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text("Liked Songs", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Liked Songs", style = MaterialTheme.typography.titleMedium, color = PlayerColors.TextPrimary)
                                 Text("${likedTracks.size} song${if (likedTracks.size == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
                             }
+                            Icon(AppIcons.ChevronRight, contentDescription = null, tint = PlayerColors.TextMuted, modifier = Modifier.size(18.dp))
                         }
                     }
-                    if (playlists.isEmpty()) {
-                        item("empty_pl") {
-                            EmptyHint("No playlists yet. Tap + to create your first playlist.")
+                    item("dl_shortcut") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { activeTab = LibraryTab.DOWNLOADS }
+                                .padding(horizontal = LayoutTokens.PageGutter, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(LayoutTokens.RowArtSize)
+                                    .clip(RoundedCornerShape(LayoutTokens.RowArtRadius))
+                                    .background(PlayerColors.SurfaceElevated)
+                                    .thumbnailBorder(RoundedCornerShape(LayoutTokens.RowArtRadius)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(AppIcons.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Downloads", style = MaterialTheme.typography.titleMedium, color = PlayerColors.TextPrimary)
+                                Text("${downloads.size} offline · ${formatMb(totalDownloadBytes)}", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
+                            }
+                            Icon(AppIcons.ChevronRight, contentDescription = null, tint = PlayerColors.TextMuted, modifier = Modifier.size(18.dp))
                         }
-                    } else {
+                    }
+                    if (playlists.isNotEmpty()) {
+                        item("pl_divider") {
+                            SectionHeader("Playlists", modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
+                        }
                         items(playlists, key = { "lpl_${it.id}" }) { pl ->
                             val count = playlistCounts[pl.id] ?: 0
+                            val artShape = RoundedCornerShape(LayoutTokens.RowArtRadius)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onOpenLocalPlaylist(pl) }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .padding(horizontal = LayoutTokens.PageGutter, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 ArtworkImage(
                                     url = playlistCovers[pl.id],
                                     contentDescription = pl.name,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.size(50.dp),
+                                    shape = artShape,
+                                    modifier = Modifier.size(LayoutTokens.RowArtSize).thumbnailBorder(artShape),
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(pl.name, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("$count song${if (count == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted)
+                                    Text(pl.name, style = MaterialTheme.typography.titleMedium, color = PlayerColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("$count song${if (count == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
                                 }
+                                Icon(AppIcons.ChevronRight, contentDescription = null, tint = PlayerColors.TextMuted, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -219,18 +231,18 @@ fun LibraryScreen(
                 LibraryTab.LIKED -> {
                     item("liked_hdr") {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = LayoutTokens.PageGutter, end = 12.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("${sortedLiked.size} songs", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted)
+                            Text("${sortedLiked.size} songs", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
                             TextButton(onClick = { sort = sort.next() }) {
-                                Text("Sort: ${sort.label}", color = PlayerColors.Accent, style = MaterialTheme.typography.labelMedium)
+                                Text("Sort: ${sort.label}", color = PlayerColors.Primary, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
                     if (sortedLiked.isEmpty()) {
-                        item("empty_liked") { EmptyHint("Tap the heart on any song to save it here.") }
+                        item("empty_liked") { EmptyHint("Like any song to save it here.") }
                     } else {
                         itemsIndexed(sortedLiked, key = { _, t -> "lk_${t.stableKey}" }) { idx, track ->
                             TrackRow(
@@ -245,22 +257,29 @@ fun LibraryScreen(
 
                 LibraryTab.ALBUMS -> {
                     if (savedAlbums.isEmpty()) {
-                        item("empty_alb") { EmptyHint("Open any album and tap Save to keep it in your Library.") }
+                        item("empty_alb") { EmptyHint("Save an album to keep it in your Library.") }
                     } else {
                         items(savedAlbums, key = { "sal_${it.id}" }) { album ->
+                            val artShape = RoundedCornerShape(LayoutTokens.RowArtRadius)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onOpenAlbum(album) }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .padding(horizontal = LayoutTokens.PageGutter, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                ArtworkImage(url = album.artworkUrl, contentDescription = album.title, shape = RoundedCornerShape(10.dp), modifier = Modifier.size(52.dp))
+                                ArtworkImage(
+                                    url = album.artworkUrl,
+                                    contentDescription = album.title,
+                                    shape = artShape,
+                                    modifier = Modifier.size(LayoutTokens.RowArtSize).thumbnailBorder(artShape),
+                                )
                                 Spacer(Modifier.width(12.dp))
-                                Column {
-                                    Text(album.title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(listOfNotNull(album.artist.ifBlank { null }, album.year).joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(album.title, style = MaterialTheme.typography.titleMedium, color = PlayerColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(listOfNotNull(album.artist.ifBlank { null }, album.year).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
                                 }
+                                Icon(AppIcons.ChevronRight, contentDescription = null, tint = PlayerColors.TextMuted, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -268,22 +287,28 @@ fun LibraryScreen(
 
                 LibraryTab.ARTISTS -> {
                     if (savedArtists.isEmpty()) {
-                        item("empty_art") { EmptyHint("Follow any artist to find them here quickly.") }
+                        item("empty_art") { EmptyHint("Follow artists to find them here quickly.") }
                     } else {
                         items(savedArtists, key = { "sar_${it.id}" }) { artist ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onOpenArtist(artist) }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .padding(horizontal = LayoutTokens.PageGutter, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                ArtworkImage(url = artist.artworkUrl, contentDescription = artist.name, shape = CircleShape, modifier = Modifier.size(52.dp))
+                                ArtworkImage(
+                                    url = artist.artworkUrl,
+                                    contentDescription = artist.name,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(LayoutTokens.RowArtSize).thumbnailBorder(CircleShape),
+                                )
                                 Spacer(Modifier.width(12.dp))
-                                Column {
-                                    Text(artist.name, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(artist.subscribers ?: "Artist", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(artist.name, style = MaterialTheme.typography.titleMedium, color = PlayerColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(artist.subscribers ?: "Artist", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
                                 }
+                                Icon(AppIcons.ChevronRight, contentDescription = null, tint = PlayerColors.TextMuted, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -292,15 +317,11 @@ fun LibraryScreen(
                 LibraryTab.DOWNLOADS -> {
                     item("dl_hdr") {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = LayoutTokens.PageGutter, end = 12.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                "${downloads.size} downloaded • ${formatMb(totalDownloadBytes)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PlayerColors.TextMuted,
-                            )
+                            Text("${downloads.size} offline · ${formatMb(totalDownloadBytes)}", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
                             if (downloads.isNotEmpty()) {
                                 TextButton(onClick = { AppContainer.downloadManager.clearAll() }) {
                                     Text("Clear all", color = PlayerColors.Error, style = MaterialTheme.typography.labelMedium)
@@ -310,45 +331,56 @@ fun LibraryScreen(
                     }
                     if (dlProgress.isNotEmpty()) {
                         items(dlProgress.entries.toList(), key = { "dlp_${it.key}" }) { (key, pct) ->
-                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
-                                Text("Downloading ${key.substringAfter(':')} (${(pct * 100).toInt()}%)", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
-                                Spacer(Modifier.height(4.dp))
-                                LinearProgressIndicator(progress = { pct }, color = PlayerColors.Accent, modifier = Modifier.fillMaxWidth())
+                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = LayoutTokens.PageGutter, vertical = 6.dp)) {
+                                Text("Downloading ${key.substringAfter(':')} · ${(pct * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
+                                Spacer(Modifier.height(6.dp))
+                                LinearProgressIndicator(
+                                    progress = { pct },
+                                    color = Color.White,
+                                    trackColor = PlayerColors.Outline,
+                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                                )
                             }
                         }
                     }
                     if (downloads.isEmpty() && dlProgress.isEmpty()) {
-                        item("empty_dl") { EmptyHint("Download any song from the 3-dot menu or Now Playing to play offline.") }
+                        item("empty_dl") { EmptyHint("Download any song to listen offline.") }
                     } else {
                         val tracks = downloads.map { it.toTrack() }
                         itemsIndexed(downloads, key = { _, d -> "dl_${d.stableKey}" }) { idx, entity ->
+                            val artShape = RoundedCornerShape(LayoutTokens.RowArtRadius)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onPlayTracks(tracks, idx, false) }
-                                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                    .padding(start = LayoutTokens.PageGutter, end = 8.dp, top = 7.dp, bottom = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                ArtworkImage(url = entity.artworkUrl, contentDescription = entity.title, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(48.dp))
+                                ArtworkImage(
+                                    url = entity.artworkUrl,
+                                    contentDescription = entity.title,
+                                    shape = artShape,
+                                    modifier = Modifier.size(LayoutTokens.RowArtSize).thumbnailBorder(artShape),
+                                )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         entity.title,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = if (entity.stableKey == currentTrackKey) PlayerColors.Accent else Color.White,
+                                        color = PlayerColors.TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        "${entity.artist} • ${entity.qualityBadge} • ${formatMb(entity.sizeBytes)}",
+                                        "${entity.artist} · ${entity.qualityBadge} · ${formatMb(entity.sizeBytes)}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = PlayerColors.TextMuted,
+                                        color = PlayerColors.TextSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 IconButton(onClick = { AppContainer.downloadManager.remove(entity.stableKey) }) {
-                                    Icon(AppIcons.Close, contentDescription = "Delete download", tint = PlayerColors.Error, modifier = Modifier.size(18.dp))
+                                    Icon(AppIcons.Close, contentDescription = "Delete download", tint = PlayerColors.TextMuted, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -358,11 +390,11 @@ fun LibraryScreen(
                 LibraryTab.HISTORY -> {
                     item("hist_hdr") {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = LayoutTokens.PageGutter, end = 12.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("${history.size} recent", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted)
+                            Text("${history.size} recent", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
                             if (history.isNotEmpty()) {
                                 TextButton(onClick = { AppContainer.library.clearHistory() }) {
                                     Text("Clear", color = PlayerColors.Error, style = MaterialTheme.typography.labelMedium)
@@ -371,7 +403,7 @@ fun LibraryScreen(
                         }
                     }
                     if (history.isEmpty()) {
-                        item("empty_hist") { EmptyHint("Songs you play will appear here automatically.") }
+                        item("empty_hist") { EmptyHint("Songs you play appear here automatically.") }
                     } else {
                         itemsIndexed(history, key = { _, t -> "hs_${t.stableKey}" }) { idx, track ->
                             TrackRow(
@@ -383,6 +415,37 @@ fun LibraryScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Progressive Live-Blurred Glass Top Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .let {
+                    if (hazeState != null) it.liveGlassHeader(hazeState, blurOn, headerBlurFraction)
+                    else it.background(PlayerColors.Bg)
+                }
+                .statusBarsPadding()
+                .padding(horizontal = LayoutTokens.PageGutter, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Library", style = MaterialTheme.typography.headlineLarge, color = PlayerColors.TextPrimary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassCircleButton(
+                    icon = AppIcons.Plus,
+                    contentDescription = "New playlist",
+                    hazeState = hazeState,
+                    onClick = { showCreateDialog = true },
+                )
+                GlassCircleButton(
+                    icon = AppIcons.Settings,
+                    contentDescription = "Settings",
+                    hazeState = hazeState,
+                    onClick = onOpenAddons,
+                )
             }
         }
     }
@@ -416,7 +479,7 @@ fun LocalPlaylistDetailScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(PlayerColors.Bg)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -432,55 +495,61 @@ fun LocalPlaylistDetailScreen(
             }
         }
 
-        Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+        Column(modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter)) {
             Text(displayName, style = MaterialTheme.typography.headlineMedium, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${tracks.size} song${if (tracks.size == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted)
-            Spacer(Modifier.height(14.dp))
+            Text("${tracks.size} song${if (tracks.size == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
+            Spacer(Modifier.height(16.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = { if (tracks.isNotEmpty()) onPlayTracks(tracks, 0, false) },
                     enabled = tracks.isNotEmpty(),
-                    colors = ButtonDefaults.buttonColors(containerColor = PlayerColors.Accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = PlayerColors.Primary, contentColor = PlayerColors.OnPrimary),
                     shape = CircleShape,
-                    modifier = Modifier.weight(1f).height(44.dp),
-                ) { Text("Play") }
+                    modifier = Modifier.weight(1f).height(46.dp),
+                ) { Text("Play", style = MaterialTheme.typography.labelMedium) }
                 OutlinedButton(
                     onClick = { if (tracks.isNotEmpty()) onPlayTracks(tracks, tracks.indices.random(), true) },
                     enabled = tracks.isNotEmpty(),
                     shape = CircleShape,
-                    modifier = Modifier.weight(1f).height(44.dp),
-                ) { Text("Shuffle", color = Color.White) }
+                    modifier = Modifier.weight(1f).height(46.dp),
+                ) { Text("Shuffle", color = Color.White, style = MaterialTheme.typography.labelMedium) }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
 
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 20.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
             if (tracks.isEmpty()) {
-                item("empty") { EmptyHint("Add songs via any track's 3-dot menu → Add to playlist.") }
+                item("empty") { EmptyHint("Add songs from any track's menu → Add to playlist.") }
             } else {
                 itemsIndexed(tracks, key = { _, t -> "lp_${t.stableKey}" }) { idx, track ->
+                    val artShape = RoundedCornerShape(LayoutTokens.RowArtRadius)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onPlayTracks(tracks, idx, false) }
-                            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            .padding(start = LayoutTokens.PageGutter, end = 6.dp, top = 7.dp, bottom = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ArtworkImage(url = track.artworkUrl, contentDescription = track.title, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(46.dp))
+                        ArtworkImage(
+                            url = track.artworkUrl,
+                            contentDescription = track.title,
+                            shape = artShape,
+                            modifier = Modifier.size(46.dp).thumbnailBorder(artShape),
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(track.title, style = MaterialTheme.typography.titleSmall, color = if (track.stableKey == currentTrackKey) PlayerColors.Accent else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(track.artist, style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        IconButton(onClick = { AppContainer.library.movePlaylistTrack(playlist.id, idx, idx - 1) }, enabled = idx > 0, modifier = Modifier.size(30.dp)) {
-                            Icon(AppIcons.ArrowUp, contentDescription = "Move up", tint = if (idx > 0) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.2f), modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { AppContainer.library.movePlaylistTrack(playlist.id, idx, idx - 1) }, enabled = idx > 0, modifier = Modifier.size(32.dp)) {
+                            Icon(AppIcons.ArrowUp, contentDescription = "Move up", tint = if (idx > 0) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.18f), modifier = Modifier.size(16.dp))
                         }
-                        IconButton(onClick = { AppContainer.library.movePlaylistTrack(playlist.id, idx, idx + 1) }, enabled = idx < tracks.lastIndex, modifier = Modifier.size(30.dp)) {
-                            Icon(AppIcons.ArrowDown, contentDescription = "Move down", tint = if (idx < tracks.lastIndex) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.2f), modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { AppContainer.library.movePlaylistTrack(playlist.id, idx, idx + 1) }, enabled = idx < tracks.lastIndex, modifier = Modifier.size(32.dp)) {
+                            Icon(AppIcons.ArrowDown, contentDescription = "Move down", tint = if (idx < tracks.lastIndex) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.18f), modifier = Modifier.size(16.dp))
                         }
-                        IconButton(onClick = { AppContainer.library.removeTrackFromPlaylist(playlist.id, track.stableKey) }, modifier = Modifier.size(30.dp)) {
-                            Icon(AppIcons.Close, contentDescription = "Remove", tint = PlayerColors.Error, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { AppContainer.library.removeTrackFromPlaylist(playlist.id, track.stableKey) }, modifier = Modifier.size(32.dp)) {
+                            Icon(AppIcons.Close, contentDescription = "Remove", tint = PlayerColors.TextMuted, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -518,23 +587,29 @@ fun AddToPlaylistSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PlayerColors.SurfaceElevated,
+        containerColor = PlayerColors.SurfaceGrouped,
         contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            Text("Add to playlist", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            Text(
+                "Add to playlist",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter, vertical = 8.dp),
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { showCreate = true }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = LayoutTokens.PageGutter, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(AppIcons.Plus, contentDescription = null, tint = PlayerColors.Accent, modifier = Modifier.size(22.dp))
+                Icon(AppIcons.Plus, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(14.dp))
-                Text("New playlist…", style = MaterialTheme.typography.titleMedium, color = PlayerColors.Accent)
+                Text("New playlist…", style = MaterialTheme.typography.titleMedium, color = Color.White)
             }
-            HorizontalDivider(color = PlayerColors.Hairline)
+            HorizontalDivider(color = PlayerColors.Outline, thickness = 0.5.dp)
             playlists.forEach { pl ->
                 Row(
                     modifier = Modifier
@@ -543,12 +618,12 @@ fun AddToPlaylistSheet(
                             AppContainer.library.addTrackToPlaylist(pl.id, track)
                             onDismiss()
                         }
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = LayoutTokens.PageGutter, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(pl.name, style = MaterialTheme.typography.bodyLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text("${counts[pl.id] ?: 0}", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted)
+                    Text("${counts[pl.id] ?: 0}", style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
                 }
             }
         }
@@ -595,7 +670,7 @@ private fun PlaylistNameDialog(
         },
         confirmButton = {
             TextButton(onClick = { if (text.isNotBlank()) onConfirm(text.trim()) }) {
-                Text(confirmLabel, color = PlayerColors.Accent)
+                Text(confirmLabel, color = Color.White)
             }
         },
         dismissButton = {
@@ -609,8 +684,8 @@ private fun EmptyHint(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodyMedium,
-        color = PlayerColors.TextMuted,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+        color = PlayerColors.TextSecondary,
+        modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter, vertical = 28.dp),
     )
 }
 

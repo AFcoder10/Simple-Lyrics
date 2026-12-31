@@ -21,7 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -48,25 +47,26 @@ fun QueueSheet(
     onAutoRadioChanged: (Boolean) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val artShape = RoundedCornerShape(LayoutTokens.RowArtRadius)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PlayerColors.SurfaceElevated,
+        containerColor = PlayerColors.SurfaceGrouped,
         contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
     ) {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.78f).padding(bottom = 16.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = LayoutTokens.PageGutter),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column {
                     Text("Up Next", style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Text(
-                        "${queueState.items.size} track${if (queueState.items.size == 1) "" else "s"}" +
-                            (activeStream?.let { " • ${it.sourceName} (${it.qualityBadge})" }.orEmpty()),
+                        "${queueState.items.size} tracks" + (activeStream?.let { " · ${it.qualityBadge}" }.orEmpty()),
                         style = MaterialTheme.typography.bodySmall,
-                        color = PlayerColors.TextMuted,
+                        color = PlayerColors.TextSecondary,
                     )
                 }
                 TextButton(onClick = onClear, enabled = !queueState.isEmpty) {
@@ -75,21 +75,21 @@ fun QueueSheet(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = LayoutTokens.PageGutter, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Autoplay radio continuation", style = MaterialTheme.typography.bodyMedium, color = PlayerColors.TextSecondary)
-                Switch(checked = queueState.autoRadioEnabled, onCheckedChange = onAutoRadioChanged)
+                Text("Autoplay radio", style = MaterialTheme.typography.bodyMedium, color = PlayerColors.TextSecondary)
+                MonochromeSwitch(checked = queueState.autoRadioEnabled, onCheckedChange = onAutoRadioChanged)
             }
 
-            HorizontalDivider(color = PlayerColors.Hairline, modifier = Modifier.padding(vertical = 4.dp))
+            HorizontalDivider(color = PlayerColors.Outline, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
 
             if (queueState.isEmpty) {
                 Text(
-                    "Your queue is empty. Tap any song to start playing.",
+                    "Your queue is empty.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = PlayerColors.TextMuted,
+                    color = PlayerColors.TextSecondary,
                     modifier = Modifier.padding(24.dp),
                 )
             } else {
@@ -99,50 +99,48 @@ fun QueueSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 2.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isCurrent) PlayerColors.Accent.copy(alpha = 0.16f) else Color.Transparent)
+                                .background(if (isCurrent) Color.White.copy(alpha = 0.06f) else Color.Transparent)
                                 .clickable { onJumpTo(idx) }
-                                .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                                .padding(start = LayoutTokens.PageGutter, end = 6.dp, top = 7.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             ArtworkImage(
                                 url = track.artworkUrl,
                                 contentDescription = track.title,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.size(44.dp),
+                                shape = artShape,
+                                modifier = Modifier.size(44.dp).thumbnailBorder(artShape),
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     track.title,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = if (isCurrent) PlayerColors.Accent else Color.White,
+                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     track.artist,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = PlayerColors.TextMuted,
+                                    color = PlayerColors.TextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             IconButton(onClick = { onMove(idx, idx - 1) }, enabled = idx > 0, modifier = Modifier.size(32.dp)) {
-                                Icon(AppIcons.ArrowUp, contentDescription = "Move up", tint = if (idx > 0) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.2f), modifier = Modifier.size(18.dp))
+                                Icon(AppIcons.ArrowUp, contentDescription = "Move up", tint = if (idx > 0) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.18f), modifier = Modifier.size(16.dp))
                             }
                             IconButton(onClick = { onMove(idx, idx + 1) }, enabled = idx < queueState.items.lastIndex, modifier = Modifier.size(32.dp)) {
-                                Icon(AppIcons.ArrowDown, contentDescription = "Move down", tint = if (idx < queueState.items.lastIndex) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.2f), modifier = Modifier.size(18.dp))
+                                Icon(AppIcons.ArrowDown, contentDescription = "Move down", tint = if (idx < queueState.items.lastIndex) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.18f), modifier = Modifier.size(16.dp))
                             }
                             IconButton(onClick = { onRemove(idx) }, modifier = Modifier.size(32.dp)) {
-                                Icon(AppIcons.Close, contentDescription = "Remove", tint = PlayerColors.Error, modifier = Modifier.size(16.dp))
+                                Icon(AppIcons.Close, contentDescription = "Remove", tint = PlayerColors.TextMuted, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

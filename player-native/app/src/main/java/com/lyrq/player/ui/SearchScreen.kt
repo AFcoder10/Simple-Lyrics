@@ -2,6 +2,7 @@ package com.lyrq.player.ui
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,13 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -30,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +55,8 @@ import com.lyrq.player.core.Playlist
 import com.lyrq.player.core.SearchFilter
 import com.lyrq.player.core.SearchResult
 import com.lyrq.player.core.Track
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 
@@ -77,13 +82,29 @@ private object RecentSearches {
         return next
     }
 
+    fun remove(context: Context, query: String): List<String> {
+        val next = load(context).filterNot { it.equals(query, ignoreCase = true) }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY, JSONArray(next).toString()).apply()
+        return next
+    }
+
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
     }
 }
 
+private val SEARCH_FILTERS = listOf(
+    SearchFilter.ALL to "All",
+    SearchFilter.SONGS to "Songs",
+    SearchFilter.ALBUMS to "Albums",
+    SearchFilter.ARTISTS to "Artists",
+    SearchFilter.PLAYLISTS to "Playlists",
+)
+
 @Composable
 fun SearchScreen(
+    hazeState: HazeState? = null,
     currentTrackKey: String?,
     bottomPadding: Dp,
     onPlayTracks: (List<Track>, Int) -> Unit,
@@ -93,13 +114,14 @@ fun SearchScreen(
     onTrackMore: (Track) -> Unit,
 ) {
     val context = LocalContext.current
+    val blurOn = LocalLiveBlurEnabled.current
+    val listState = rememberLazyListState()
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(SearchFilter.ALL) }
     var searching by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf(SearchResult()) }
     var recent by remember { mutableStateOf(RecentSearches.load(context)) }
 
-    // 300 ms debounced live search
     LaunchedEffect(query, filter) {
         val q = query.trim()
         if (q.isEmpty()) {
@@ -116,100 +138,51 @@ fun SearchScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(top = 12.dp)) {
-        Text(
-            "Search",
-            style = MaterialTheme.typography.headlineLarge,
-            color = PlayerColors.TextPrimary,
-            modifier = Modifier.padding(horizontal = 20.dp),
-        )
-        Spacer(Modifier.height(12.dp))
-
-        // Rounded Search Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .height(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(PlayerColors.SurfaceElevated)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(AppIcons.Search, contentDescription = null, tint = PlayerColors.TextMuted, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
-            Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text("Songs, albums, artists, playlists", style = MaterialTheme.typography.bodyLarge, color = PlayerColors.TextMuted)
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = TextStyle(fontFamily = InterFontFamily, fontSize = 15.sp, color = PlayerColors.TextPrimary),
-                    cursorBrush = SolidColor(PlayerColors.Accent),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (searching) {
-                CircularProgressIndicator(strokeWidth = 2.dp, color = PlayerColors.Accent, modifier = Modifier.size(18.dp))
-            } else if (query.isNotEmpty()) {
-                IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
-                    Icon(AppIcons.Close, contentDescription = "Clear", tint = PlayerColors.TextSecondary, modifier = Modifier.size(16.dp))
-                }
+    val headerBlurFraction by remember {
+        derivedStateOf {
+            when {
+                listState.firstVisibleItemIndex > 0 -> 1f
+                else -> (listState.firstVisibleItemScrollOffset / 100f).coerceIn(0f, 1f)
             }
         }
+    }
 
-        Spacer(Modifier.height(12.dp))
+    val filterIdx = SEARCH_FILTERS.indexOfFirst { it.first == filter }.coerceAtLeast(0)
 
-        // Filter Pills
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val labels = listOf(
-                SearchFilter.ALL to "All",
-                SearchFilter.SONGS to "Songs",
-                SearchFilter.ALBUMS to "Albums",
-                SearchFilter.ARTISTS to "Artists",
-                SearchFilter.PLAYLISTS to "Playlists",
-            )
-            items(labels) { (f, label) ->
-                val selected = f == filter
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (selected) PlayerColors.Bg else PlayerColors.TextSecondary,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (selected) Color.White else PlayerColors.SurfaceElevated)
-                        .clickable { filter = f }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
+    Box(modifier = Modifier.fillMaxSize().background(PlayerColors.Bg)) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .let { if (hazeState != null) it.hazeSource(hazeState) else it },
+            contentPadding = PaddingValues(top = 128.dp, bottom = bottomPadding + 24.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            item("search_filters") {
+                FilterPillRow(
+                    labels = SEARCH_FILTERS.map { it.second },
+                    selectedIndex = filterIdx,
+                    onSelect = { filter = SEARCH_FILTERS[it].first },
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+
             if (query.isBlank()) {
                 if (recent.isNotEmpty()) {
-                    item("recent_header") {
+                    item("recent_hdr") {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = LayoutTokens.PageGutter, end = 12.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("Recent searches", style = MaterialTheme.typography.titleMedium, color = PlayerColors.TextSecondary)
+                            Text("Recent", style = MaterialTheme.typography.titleLarge, color = PlayerColors.TextPrimary)
                             TextButton(onClick = {
                                 RecentSearches.clear(context)
                                 recent = emptyList()
                             }) {
-                                Text("Clear", color = PlayerColors.Accent, style = MaterialTheme.typography.labelMedium)
+                                Text("Clear", style = MaterialTheme.typography.labelMedium, color = PlayerColors.TextSecondary)
                             }
                         }
                     }
@@ -218,19 +191,41 @@ fun SearchScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { query = q }
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                                .padding(start = LayoutTokens.PageGutter, end = 8.dp, top = 10.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(AppIcons.Search, contentDescription = null, tint = PlayerColors.TextMuted, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Text(q, style = MaterialTheme.typography.bodyLarge, color = PlayerColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(AppIcons.Clock, contentDescription = null, tint = PlayerColors.TextMuted, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                q,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = PlayerColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { recent = RecentSearches.remove(context, q) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(AppIcons.Close, contentDescription = "Remove", tint = PlayerColors.TextMuted, modifier = Modifier.size(16.dp))
+                            }
                         }
+                    }
+                } else {
+                    item("empty_hint") {
+                        Text(
+                            "Search songs, albums, artists, or playlists.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PlayerColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter, vertical = 28.dp),
+                        )
                     }
                 }
             } else {
                 if (result.tracks.isNotEmpty()) {
                     item("sec_songs") {
-                        SectionHeader("Songs")
+                        SectionHeader("Songs", modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
                     }
                     itemsIndexed(result.tracks, key = { idx, t -> "t_${idx}_${t.stableKey}" }) { idx, track ->
                         TrackRow(
@@ -243,12 +238,12 @@ fun SearchScreen(
                 }
                 if (result.artists.isNotEmpty()) {
                     item("sec_artists") {
-                        SectionHeader("Artists")
+                        SectionHeader("Artists", modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
                     }
                     item("row_artists") {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = LayoutTokens.PageGutter),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(result.artists, key = { "ar_${it.id}" }) { artist ->
                                 ShelfCard(
@@ -256,7 +251,7 @@ fun SearchScreen(
                                     subtitle = "Artist",
                                     artworkUrl = artist.artworkUrl,
                                     isCircle = true,
-                                    size = 112.dp,
+                                    size = 116.dp,
                                     onClick = { onOpenArtist(artist) },
                                 )
                             }
@@ -265,19 +260,18 @@ fun SearchScreen(
                 }
                 if (result.albums.isNotEmpty()) {
                     item("sec_albums") {
-                        SectionHeader("Albums")
+                        SectionHeader("Albums", modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
                     }
                     item("row_albums") {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = LayoutTokens.PageGutter),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(result.albums, key = { "al_${it.id}" }) { album ->
                                 ShelfCard(
                                     title = album.title,
-                                    subtitle = listOfNotNull(album.artist.ifBlank { null }, album.year).joinToString(" • "),
+                                    subtitle = listOfNotNull(album.artist.ifBlank { null }, album.year).joinToString(" · "),
                                     artworkUrl = album.artworkUrl,
-                                    size = 140.dp,
                                     onClick = { onOpenAlbum(album) },
                                 )
                             }
@@ -286,19 +280,18 @@ fun SearchScreen(
                 }
                 if (result.playlists.isNotEmpty()) {
                     item("sec_playlists") {
-                        SectionHeader("Playlists")
+                        SectionHeader("Playlists", modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
                     }
                     item("row_playlists") {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = LayoutTokens.PageGutter),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(result.playlists, key = { "pl_${it.id}" }) { pl ->
                                 ShelfCard(
                                     title = pl.title,
                                     subtitle = pl.author.ifBlank { "Playlist" },
                                     artworkUrl = pl.artworkUrl,
-                                    size = 140.dp,
                                     onClick = { onOpenPlaylist(pl) },
                                 )
                             }
@@ -310,22 +303,61 @@ fun SearchScreen(
                         Text(
                             "No results for \"${query.trim()}\"",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = PlayerColors.TextMuted,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 32.dp),
+                            color = PlayerColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter, vertical = 32.dp),
                         )
                     }
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun SectionHeader(title: String) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleLarge,
-        color = PlayerColors.TextPrimary,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-    )
+        // Progressive Live-Blurred Glass Header + Pill Search Bar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .let {
+                    if (hazeState != null) it.liveGlassHeader(hazeState, blurOn, headerBlurFraction)
+                    else it.background(PlayerColors.Bg)
+                }
+                .statusBarsPadding()
+                .padding(horizontal = LayoutTokens.PageGutter, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Search", style = MaterialTheme.typography.headlineLarge, color = PlayerColors.TextPrimary)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(CircleShape)
+                    .background(PlayerColors.SurfaceElevated)
+                    .border(0.5.dp, PlayerColors.Hairline, CircleShape)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(AppIcons.Search, contentDescription = null, tint = PlayerColors.TextSecondary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text("Artists, songs, albums, playlists", style = MaterialTheme.typography.bodyLarge, color = PlayerColors.TextMuted)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(fontFamily = InterFontFamily, fontSize = 15.sp, color = PlayerColors.TextPrimary),
+                        cursorBrush = SolidColor(Color.White),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (searching) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, color = Color.White, modifier = Modifier.size(16.dp))
+                } else if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                        Icon(AppIcons.Close, contentDescription = "Clear", tint = PlayerColors.TextSecondary, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
 }

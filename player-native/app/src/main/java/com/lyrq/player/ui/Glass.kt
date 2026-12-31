@@ -94,19 +94,28 @@ fun Modifier.liveGlassHeader(
     val f = scrollFraction.coerceIn(0f, 1f)
     if (f <= 0.01f) return this
     val fill = Color(0xFF000000)
+    val fadeScrim = Brush.verticalGradient(
+        colors = listOf(
+            fill.copy(alpha = 0.88f * f),
+            fill.copy(alpha = 0.68f * f),
+            fill.copy(alpha = 0.0f),
+        ),
+    )
     return if (blurEnabled) {
         val style = HazeStyle(
             backgroundColor = Color.Transparent,
-            tints = listOf(HazeTint(fill.copy(alpha = 0.56f * f))),
-            blurRadius = (22f * f).coerceAtLeast(1f).dp,
+            tints = listOf(HazeTint(fill.copy(alpha = 0.42f * f))),
+            blurRadius = (24f * f).coerceAtLeast(1f).dp,
             noiseFactor = 0f,
-            fallbackTint = HazeTint(fill.copy(alpha = 0.85f * f)),
+            fallbackTint = HazeTint(fill.copy(alpha = 0.88f * f)),
         )
-        this.hazeEffect(state = hazeState, style = style) {
-            inputScale = HazeInputScale.Fixed(0.33f)
-        }
+        this
+            .hazeEffect(state = hazeState, style = style) {
+                inputScale = HazeInputScale.Fixed(0.33f)
+            }
+            .background(fadeScrim)
     } else {
-        this.background(fill.copy(alpha = 0.90f * f))
+        this.background(fadeScrim)
     }
 }
 

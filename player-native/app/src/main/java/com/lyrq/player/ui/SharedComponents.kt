@@ -141,7 +141,7 @@ fun GlassCircleButton(
 ) {
     val blurOn = LocalLiveBlurEnabled.current && hazeState != null
     val interaction = remember { MutableInteractionSource() }
-    val bgMod = if (blurOn && hazeState != null) {
+    val bgMod = if (blurOn) {
         Modifier.liveGlassPill(hazeState, CircleShape, blurEnabled = true, tintAlpha = 0.48f, blurRadiusDp = 22f)
     } else {
         Modifier

@@ -307,39 +307,27 @@ private fun LyrqPlayerApp() {
                     onOpenSettings = { showSettings = true },
                     onTrackMore = { actionTrack = it },
                 )
-                MainTab.SEARCH -> Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .hazeSource(state = hazeState),
-                ) {
-                    SearchScreen(
-                        currentTrackKey = currentTrack?.stableKey,
-                        bottomPadding = contentBottomPadding,
-                        onPlayTracks = { tracks, idx -> playTracks(tracks, idx, false) },
-                        onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
-                        onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
-                        onOpenPlaylist = { detailStack.add(DetailRoute.PlaylistPage(it)) },
-                        onTrackMore = { actionTrack = it },
-                    )
-                }
-                MainTab.LIBRARY -> Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .hazeSource(state = hazeState),
-                ) {
-                    LibraryScreen(
-                        currentTrackKey = currentTrack?.stableKey,
-                        bottomPadding = contentBottomPadding,
-                        onPlayTracks = playTracks,
-                        onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
-                        onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
-                        onOpenLocalPlaylist = { detailStack.add(DetailRoute.LocalPlaylistPage(it)) },
-                        onOpenAddons = { showSettings = true },
-                        onTrackMore = { actionTrack = it },
-                    )
-                }
+                MainTab.SEARCH -> SearchScreen(
+                    hazeState = hazeState,
+                    currentTrackKey = currentTrack?.stableKey,
+                    bottomPadding = contentBottomPadding,
+                    onPlayTracks = { tracks, idx -> playTracks(tracks, idx, false) },
+                    onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
+                    onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
+                    onOpenPlaylist = { detailStack.add(DetailRoute.PlaylistPage(it)) },
+                    onTrackMore = { actionTrack = it },
+                )
+                MainTab.LIBRARY -> LibraryScreen(
+                    hazeState = hazeState,
+                    currentTrackKey = currentTrack?.stableKey,
+                    bottomPadding = contentBottomPadding,
+                    onPlayTracks = playTracks,
+                    onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
+                    onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
+                    onOpenLocalPlaylist = { detailStack.add(DetailRoute.LocalPlaylistPage(it)) },
+                    onOpenAddons = { showSettings = true },
+                    onTrackMore = { actionTrack = it },
+                )
             }
         }
 

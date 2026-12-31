@@ -134,19 +134,21 @@ fun MiniPlayerPill(
                 }
             }
 
-            // Whisper-thin monochrome bottom progress hairline
+            // Whisper-thin monochrome progress hairline neatly inset inside the rounded capsule
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .height(1.5.dp)
-                    .background(Color.White.copy(alpha = 0.12f)),
+                    .padding(start = 58.dp, end = 24.dp, bottom = 5.dp)
+                    .height(2.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f)),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progressProvider().coerceIn(0f, 1f))
-                        .height(1.5.dp)
-                        .background(Color.White.copy(alpha = 0.90f)),
+                        .height(2.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.92f)),
                 )
             }
         }

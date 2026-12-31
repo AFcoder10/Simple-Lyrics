@@ -524,56 +524,80 @@ fun NowPlayingScreen(
                                 }
                             }
 
-                            // Bottom controls bar with sleek LiquidGlassSeekBar, quality badge, Shuffle/Repeat/Queue/Collapse
+                            // Bottom controls bar with clean opaque-dissolve backing so lyrics NEVER collide with action pills
                             Column(
-                                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                Color.Black.copy(alpha = 0.46f),
+                                                Color.Black.copy(alpha = 0.72f),
+                                            ),
+                                        ),
+                                    ),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 AnimatedVisibility(visible = controlsVisible, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 24.dp),
+                                            .padding(horizontal = 22.dp, vertical = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        // Collapse back to Home/Search/Library
+                                        // Minimize back to Home / Library / Search
                                         IconButton(
                                             onClick = onDismiss,
-                                            modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x2E000000)),
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0x3D000000))
+                                                .border(0.6.dp, Color(0x22FFFFFF), CircleShape),
                                         ) {
-                                            Icon(AppIcons.ChevronDown, contentDescription = "Minimize", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+                                            Icon(AppIcons.ChevronDown, contentDescription = "Minimize", tint = Color.White, modifier = Modifier.size(18.dp))
                                         }
 
-                                        // Winning source + audio quality badge pill
-                                        activeStream?.let { s ->
-                                            Text(
-                                                text = "${s.sourceName} • ${s.qualityBadge}",
-                                                fontFamily = InterFont,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Color.White.copy(alpha = 0.9f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(Color(0x36000000))
-                                                    .border(0.7.dp, Color(0x20FFFFFF), CircleShape)
-                                                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                                            )
+                                        // Centered compact audio quality badge (never squishes icons!)
+                                        Box(
+                                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            activeStream?.let { s ->
+                                                Text(
+                                                    text = s.qualityBadge,
+                                                    fontFamily = InterFont,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White.copy(alpha = 0.88f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(Color(0x42000000))
+                                                        .border(0.6.dp, Color(0x22FFFFFF), CircleShape)
+                                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                                )
+                                            }
                                         }
 
-                                        // Quick Like / Download / Shuffle / Repeat toggle pills
-                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        // Monochrome Like + Download buttons (clean spacing, zero collision)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                             IconButton(
                                                 onClick = { AppContainer.library.toggleLike(track); interactionTick++ },
-                                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x2E000000)),
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isLiked) Color.White else Color(0x3D000000))
+                                                    .border(0.6.dp, Color(0x22FFFFFF), CircleShape),
                                             ) {
                                                 Icon(
                                                     if (isLiked) AppIcons.HeartFilled else AppIcons.HeartOutline,
                                                     contentDescription = if (isLiked) "Unlike" else "Like",
-                                                    tint = if (isLiked) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.78f),
-                                                    modifier = Modifier.size(16.dp),
+                                                    tint = if (isLiked) Color.Black else Color.White,
+                                                    modifier = Modifier.size(17.dp),
                                                 )
                                             }
                                             IconButton(
@@ -582,45 +606,18 @@ fun NowPlayingScreen(
                                                     else if (!isDownloading) AppContainer.downloadManager.download(track)
                                                     interactionTick++
                                                 },
-                                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x2E000000)),
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isDownloaded) Color.White else Color(0x3D000000))
+                                                    .border(0.6.dp, Color(0x22FFFFFF), CircleShape),
                                             ) {
                                                 Icon(
                                                     if (isDownloaded) AppIcons.Check else AppIcons.Download,
                                                     contentDescription = "Download offline",
-                                                    tint = when {
-                                                        isDownloaded -> Color(0xFF4ADE80)
-                                                        isDownloading -> Color(0xFFFA2D48)
-                                                        else -> Color.White.copy(alpha = 0.78f)
-                                                    },
-                                                    modifier = Modifier.size(16.dp),
+                                                    tint = if (isDownloaded) Color.Black else Color.White,
+                                                    modifier = Modifier.size(17.dp),
                                                 )
-                                            }
-                                            IconButton(
-                                                onClick = { onToggleShuffle(); interactionTick++ },
-                                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x2E000000)),
-                                            ) {
-                                                Icon(
-                                                    AppIcons.Shuffle,
-                                                    contentDescription = "Shuffle",
-                                                    tint = if (queueState.shuffleEnabled) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.72f),
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { onCycleRepeat(); interactionTick++ },
-                                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x2E000000)),
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        AppIcons.Repeat,
-                                                        contentDescription = "Repeat",
-                                                        tint = if (queueState.repeatMode != RepeatMode.OFF) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.72f),
-                                                        modifier = Modifier.size(16.dp),
-                                                    )
-                                                    if (queueState.repeatMode == RepeatMode.ONE) {
-                                                        Text("1", fontSize = 7.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFA2D48), modifier = Modifier.align(Alignment.TopEnd))
-                                                    }
-                                                }
                                             }
                                         }
                                     }

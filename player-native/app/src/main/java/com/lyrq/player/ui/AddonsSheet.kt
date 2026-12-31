@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -19,7 +20,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -54,18 +54,19 @@ fun AddonsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PlayerColors.SurfaceElevated,
+        containerColor = PlayerColors.SurfaceGrouped,
         contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = LayoutTokens.PageGutter, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Sources & Addons", style = MaterialTheme.typography.titleLarge, color = Color.White)
             Text(
                 "Paste any open BitChord-compatible manifest.json URL. Enabled addons are tried by priority before YouTube Music.",
                 style = MaterialTheme.typography.bodySmall,
-                color = PlayerColors.TextMuted,
+                color = PlayerColors.TextSecondary,
             )
 
             Row(
@@ -91,7 +92,7 @@ fun AddonsSheet(
                                 statusMsg = buildString {
                                     append("Added ${health.manifest.name} (${health.latencyMs} ms)")
                                     if (health.manifest.supportsAuth) {
-                                        append(" — note: requires bitchordAuth token; server may reject unauthenticated requests.")
+                                        append(" · auth required")
                                     }
                                 }
                                 urlInput = ""
@@ -100,8 +101,8 @@ fun AddonsSheet(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PlayerColors.Accent),
-                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PlayerColors.Primary, contentColor = PlayerColors.OnPrimary),
+                    shape = CircleShape,
                 ) { Text("Add") }
             }
 
@@ -109,45 +110,45 @@ fun AddonsSheet(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary)
             }
 
-            HorizontalDivider(color = PlayerColors.Hairline)
+            HorizontalDivider(color = PlayerColors.Outline, thickness = 0.5.dp)
 
             if (addons.isEmpty()) {
-                Text("No addons configured. Using built-in YouTube Music (InnerTube).", style = MaterialTheme.typography.bodyMedium, color = PlayerColors.TextMuted)
+                Text("No addons configured. Streaming via YouTube Music.", style = MaterialTheme.typography.bodyMedium, color = PlayerColors.TextSecondary)
             } else {
                 addons.forEachIndexed { idx, addon ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(PlayerColors.Surface)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(PlayerColors.SurfaceElevated)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(addon.name, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    addon.baseUrl + if (addon.supportsAuth) " • auth required" else "",
+                                    addon.baseUrl + if (addon.supportsAuth) " · auth required" else "",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (addon.supportsAuth) PlayerColors.Error else PlayerColors.TextMuted,
+                                    color = if (addon.supportsAuth) PlayerColors.Error else PlayerColors.TextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Switch(
+                            MonochromeSwitch(
                                 checked = addon.enabled,
                                 onCheckedChange = { AddonStore.setEnabled(addon.id, it) },
                             )
                         }
                         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                             IconButton(onClick = { AddonStore.move(idx, idx - 1) }, enabled = idx > 0, modifier = Modifier.size(32.dp)) {
-                                Icon(AppIcons.ArrowUp, contentDescription = "Higher priority", tint = if (idx > 0) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.2f), modifier = Modifier.size(18.dp))
+                                Icon(AppIcons.ArrowUp, contentDescription = "Higher priority", tint = if (idx > 0) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.18f), modifier = Modifier.size(16.dp))
                             }
                             IconButton(onClick = { AddonStore.move(idx, idx + 1) }, enabled = idx < addons.lastIndex, modifier = Modifier.size(32.dp)) {
-                                Icon(AppIcons.ArrowDown, contentDescription = "Lower priority", tint = if (idx < addons.lastIndex) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.2f), modifier = Modifier.size(18.dp))
+                                Icon(AppIcons.ArrowDown, contentDescription = "Lower priority", tint = if (idx < addons.lastIndex) PlayerColors.TextSecondary else Color.White.copy(alpha = 0.18f), modifier = Modifier.size(16.dp))
                             }
                             TextButton(onClick = { AddonStore.remove(addon.id) }) {
                                 Text("Remove", color = PlayerColors.Error, style = MaterialTheme.typography.labelMedium)

@@ -2,10 +2,12 @@ package com.lyrq.player.core
 
 import android.content.Context
 import com.lyrq.player.data.SettingsStore
+import com.lyrq.player.data.library.LibraryRepository
 import com.lyrq.player.data.sources.AddonClient
 import com.lyrq.player.data.sources.AddonStore
 import com.lyrq.player.data.sources.InnerTubeClient
 import com.lyrq.player.data.sources.SourceResolver
+import com.lyrq.player.playback.OfflineDownloadManager
 import com.lyrq.player.playback.QueueManager
 import com.lyrq.player.playback.SharedPrefsQueuePersistence
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +34,12 @@ object AppContainer {
     lateinit var queueManager: QueueManager
         private set
 
+    lateinit var library: LibraryRepository
+        private set
+
+    lateinit var downloadManager: OfflineDownloadManager
+        private set
+
     private val streamCache = ConcurrentHashMap<String, StreamInfo>()
 
     private val _activeStream = MutableStateFlow<StreamInfo?>(null)
@@ -44,6 +52,8 @@ object AppContainer {
             val appCtx = context.applicationContext
             AddonStore.init(appCtx)
             SettingsStore.init(appCtx)
+            library = LibraryRepository(appCtx)
+            downloadManager = OfflineDownloadManager(appCtx, library)
             queueManager = QueueManager(SharedPrefsQueuePersistence(appCtx)).apply {
                 restore()
             }
@@ -69,6 +79,24 @@ object AppContainer {
     }
 
     fun setActiveStreamFor(stableKey: String?) {
-        _activeStream.value = stableKey?.let { streamCache[it] }
+        if (stableKey == null) {
+            _activeStream.value = null
+            return
+        }
+        val cached = streamCache[stableKey]
+        if (cached != null) {
+            _activeStream.value = cached
+            return
+        }
+        val dl = if (::library.isInitialized) library.downloads.value.firstOrNull { it.stableKey == stableKey } else null
+        _activeStream.value = dl?.let {
+            StreamInfo(
+                url = "file://${it.localPath}",
+                mimeType = it.mimeType,
+                sourceId = "offline",
+                sourceName = "Offline",
+                isLossless = it.qualityBadge.contains("FLAC", true) || it.qualityBadge.contains("Hi-Res", true),
+            )
+        }
     }
 }

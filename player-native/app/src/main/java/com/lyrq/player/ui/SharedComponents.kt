@@ -187,10 +187,16 @@ fun ShimmerBox(
 @Composable
 fun TrackActionSheet(
     track: Track,
+    isLiked: Boolean = false,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
     onDismiss: () -> Unit,
     onPlayNow: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    onToggleLike: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onDownloadToggle: (() -> Unit)? = null,
     onStartRadio: () -> Unit,
     onGoToAlbum: ((String) -> Unit)?,
     onGoToArtist: ((String) -> Unit)?,
@@ -221,6 +227,25 @@ fun TrackActionSheet(
             }
             HorizontalDivider(color = PlayerColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
             SheetActionRow("Play now", AppIcons.Play) { onPlayNow(); onDismiss() }
+            if (onToggleLike != null) {
+                SheetActionRow(
+                    if (isLiked) "Remove from Liked" else "Like song",
+                    if (isLiked) AppIcons.HeartFilled else AppIcons.HeartOutline,
+                ) { onToggleLike(); onDismiss() }
+            }
+            if (onAddToPlaylist != null) {
+                SheetActionRow("Add to playlist", AppIcons.Plus) { onDismiss(); onAddToPlaylist() }
+            }
+            if (onDownloadToggle != null) {
+                SheetActionRow(
+                    when {
+                        isDownloaded -> "Delete download"
+                        isDownloading -> "Downloading…"
+                        else -> "Download offline"
+                    },
+                    if (isDownloaded) AppIcons.Check else AppIcons.Download,
+                ) { if (!isDownloading) onDownloadToggle(); onDismiss() }
+            }
             SheetActionRow("Play next", AppIcons.Queue) { onPlayNext(); onDismiss() }
             SheetActionRow("Add to queue", AppIcons.Queue) { onAddToQueue(); onDismiss() }
             SheetActionRow("Start radio", AppIcons.Shuffle) { onStartRadio(); onDismiss() }

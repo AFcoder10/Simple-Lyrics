@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,9 @@ fun AlbumDetailScreen(
         }
     }
 
+    val savedIds by AppContainer.library.savedAlbumIds.collectAsState()
+    val isSaved = album.id in savedIds
+
     DetailScaffold(
         title = album.title,
         subtitle = listOfNotNull(album.artist.ifBlank { null }, album.year).joinToString(" • "),
@@ -79,6 +83,8 @@ fun AlbumDetailScreen(
         numbered = true,
         currentTrackKey = currentTrackKey,
         bottomPadding = bottomPadding,
+        isSaved = isSaved,
+        onToggleSave = { AppContainer.library.toggleSaveAlbum(album) },
         onAccentExtracted = { accent = it },
         onBack = onBack,
         onPlayAll = { if (album.tracks.isNotEmpty()) onPlayTracks(album.tracks, 0, false) },
@@ -155,6 +161,9 @@ fun ArtistDetailScreen(
         loading = false
     }
 
+    val savedArtistIds by AppContainer.library.savedArtistIds.collectAsState()
+    val isSaved = artist.id in savedArtistIds
+
     DetailScaffold(
         title = artist.name,
         subtitle = artist.subscribers.orEmpty(),
@@ -166,6 +175,8 @@ fun ArtistDetailScreen(
         numbered = false,
         currentTrackKey = currentTrackKey,
         bottomPadding = bottomPadding,
+        isSaved = isSaved,
+        onToggleSave = { AppContainer.library.toggleSaveArtist(artist) },
         onAccentExtracted = { accent = it },
         onBack = onBack,
         onPlayAll = { if (artist.topSongs.isNotEmpty()) onPlayTracks(artist.topSongs, 0, false) },
@@ -213,6 +224,8 @@ private fun DetailScaffold(
     numbered: Boolean,
     currentTrackKey: String?,
     bottomPadding: Dp,
+    isSaved: Boolean = false,
+    onToggleSave: (() -> Unit)? = null,
     onAccentExtracted: (Color) -> Unit,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
@@ -239,9 +252,23 @@ private fun DetailScaffold(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         IconButton(onClick = onBack) {
                             Icon(AppIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                        if (onToggleSave != null) {
+                            IconButton(onClick = onToggleSave) {
+                                Icon(
+                                    imageVector = if (isSaved) AppIcons.HeartFilled else AppIcons.HeartOutline,
+                                    contentDescription = if (isSaved) "Remove from library" else "Save to library",
+                                    tint = if (isSaved) PlayerColors.Accent else Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
                     }
                     ArtworkImage(

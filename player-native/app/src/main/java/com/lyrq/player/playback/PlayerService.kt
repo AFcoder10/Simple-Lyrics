@@ -14,6 +14,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -61,13 +62,24 @@ class PlayerService : MediaSessionService() {
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(15_000)
 
-        val resolvingFactory = ResolvingDataSource.Factory(httpFactory) { dataSpec ->
+        val baseFactory = DefaultDataSource.Factory(this, httpFactory)
+
+        val resolvingFactory = ResolvingDataSource.Factory(baseFactory) { dataSpec ->
             val uri = dataSpec.uri
             if (uri.scheme != PLACEHOLDER_SCHEME) return@Factory dataSpec
             val key = uri.getQueryParameter("key")
                 ?: throw IOException("Missing track key in $uri")
             val track = AppContainer.queueManager.findTrack(key)
                 ?: throw IOException("Track not in queue: $key")
+
+            // Play downloaded files instantly offline with zero network usage.
+            AppContainer.downloadManager.getLocalFile(key)?.let { localFile ->
+                if (AppContainer.queueManager.state.value.currentTrack?.stableKey == key) {
+                    AppContainer.setActiveStreamFor(key)
+                }
+                return@Factory dataSpec.buildUpon().setUri(Uri.fromFile(localFile)).build()
+            }
+
             val stream = runBlocking(Dispatchers.IO) {
                 AppContainer.resolveStreamCached(track)
             } ?: throw IOException("No playable stream for \"${track.title}\"")
@@ -168,6 +180,7 @@ class PlayerService : MediaSessionService() {
             if (key != null) {
                 retriedKeys.remove(key)
                 AppContainer.setActiveStreamFor(key)
+                AppContainer.queueManager.findTrack(key)?.let { AppContainer.library.recordPlay(it) }
             }
             maybeFetchRadio()
         }
@@ -227,7 +240,10 @@ class PlayerService : MediaSessionService() {
             player.prepare()
             player.play()
             suppressQueueListener = false
-            AppContainer.setActiveStreamFor(state.currentTrack?.stableKey)
+            state.currentTrack?.let {
+                AppContainer.setActiveStreamFor(it.stableKey)
+                AppContainer.library.recordPlay(it)
+            }
             maybeFetchRadio()
         }
     }

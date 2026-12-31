@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lyrq.player.core.AppContainer
 import com.lyrq.player.core.LyricsData
 import com.lyrq.player.core.MediaState
 import com.lyrq.player.core.QueueTrack
@@ -322,6 +323,13 @@ fun NowPlayingScreen(
         }
     }
 
+    val likedKeys by AppContainer.library.likedKeys.collectAsStateWithLifecycle()
+    val downloadedKeys by AppContainer.library.downloadedKeys.collectAsStateWithLifecycle()
+    val dlProgress by AppContainer.downloadManager.progress.collectAsStateWithLifecycle()
+    val isLiked = track.stableKey in likedKeys
+    val isDownloaded = track.stableKey in downloadedKeys
+    val isDownloading = track.stableKey in dlProgress
+
     val appliedAccent = if (adaptiveAccentEnabled) accentColor else null
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF07070A))) {
@@ -555,8 +563,38 @@ fun NowPlayingScreen(
                                             )
                                         }
 
-                                        // Quick Shuffle / Repeat toggle pills
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        // Quick Like / Download / Shuffle / Repeat toggle pills
+                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            IconButton(
+                                                onClick = { AppContainer.library.toggleLike(track); interactionTick++ },
+                                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x2E000000)),
+                                            ) {
+                                                Icon(
+                                                    if (isLiked) AppIcons.HeartFilled else AppIcons.HeartOutline,
+                                                    contentDescription = if (isLiked) "Unlike" else "Like",
+                                                    tint = if (isLiked) Color(0xFFFA2D48) else Color.White.copy(alpha = 0.78f),
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    if (isDownloaded) AppContainer.downloadManager.remove(track.stableKey)
+                                                    else if (!isDownloading) AppContainer.downloadManager.download(track)
+                                                    interactionTick++
+                                                },
+                                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x2E000000)),
+                                            ) {
+                                                Icon(
+                                                    if (isDownloaded) AppIcons.Check else AppIcons.Download,
+                                                    contentDescription = "Download offline",
+                                                    tint = when {
+                                                        isDownloaded -> Color(0xFF4ADE80)
+                                                        isDownloading -> Color(0xFFFA2D48)
+                                                        else -> Color.White.copy(alpha = 0.78f)
+                                                    },
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
                                             IconButton(
                                                 onClick = { onToggleShuffle(); interactionTick++ },
                                                 modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x2E000000)),

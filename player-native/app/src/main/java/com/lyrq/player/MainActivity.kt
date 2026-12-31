@@ -65,13 +65,17 @@ import com.lyrq.player.core.AppContainer
 import com.lyrq.player.core.Artist
 import com.lyrq.player.core.Playlist
 import com.lyrq.player.core.Track
+import com.lyrq.player.data.library.PlaylistEntity
 import com.lyrq.player.data.sources.AddonStore
 import com.lyrq.player.playback.PlayerService
+import com.lyrq.player.ui.AddToPlaylistSheet
 import com.lyrq.player.ui.AddonsSheet
 import com.lyrq.player.ui.AlbumDetailScreen
 import com.lyrq.player.ui.AppIcons
 import com.lyrq.player.ui.ArtistDetailScreen
 import com.lyrq.player.ui.HomeScreen
+import com.lyrq.player.ui.LibraryScreen
+import com.lyrq.player.ui.LocalPlaylistDetailScreen
 import com.lyrq.player.ui.LyrqPlayerTheme
 import com.lyrq.player.ui.MiniPlayerPill
 import com.lyrq.player.ui.PlayerColors
@@ -92,6 +96,7 @@ private sealed interface DetailRoute {
     data class AlbumPage(val album: Album) : DetailRoute
     data class ArtistPage(val artist: Artist) : DetailRoute
     data class PlaylistPage(val playlist: Playlist) : DetailRoute
+    data class LocalPlaylistPage(val playlist: PlaylistEntity) : DetailRoute
 }
 
 class MainActivity : ComponentActivity() {
@@ -126,6 +131,12 @@ private fun LyrqPlayerApp() {
     var showNowPlaying by remember { mutableStateOf(false) }
     var showAddonsSheet by remember { mutableStateOf(false) }
     var actionTrack by remember { mutableStateOf<Track?>(null) }
+    var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
+
+    val likedKeys by AppContainer.library.likedKeys.collectAsState()
+    val downloadedKeys by AppContainer.library.downloadedKeys.collectAsState()
+    val dlProgress by AppContainer.downloadManager.progress.collectAsState()
+    val history by AppContainer.library.history.collectAsState()
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -253,12 +264,20 @@ private fun LyrqPlayerApp() {
                         onPlayTracks = playTracks,
                         onTrackMore = { actionTrack = it },
                     )
+                    is DetailRoute.LocalPlaylistPage -> LocalPlaylistDetailScreen(
+                        playlist = topDetail.playlist,
+                        currentTrackKey = currentTrack?.stableKey,
+                        bottomPadding = contentBottomPadding,
+                        onBack = { detailStack.removeAt(detailStack.lastIndex) },
+                        onPlayTracks = playTracks,
+                        onTrackMore = { actionTrack = it },
+                    )
                 }
             } else {
                 when (activeTab) {
                     MainTab.HOME -> HomeScreen(
                         currentTrackKey = currentTrack?.stableKey,
-                        recentTracks = queueState.items.take(6),
+                        recentTracks = history.take(6).ifEmpty { queueState.items.take(6) },
                         addonsCount = addons.count { it.enabled },
                         bottomPadding = contentBottomPadding,
                         onPlayTracks = { tracks, idx -> playTracks(tracks, idx, false) },
@@ -277,12 +296,15 @@ private fun LyrqPlayerApp() {
                         onOpenPlaylist = { detailStack.add(DetailRoute.PlaylistPage(it)) },
                         onTrackMore = { actionTrack = it },
                     )
-                    MainTab.LIBRARY -> LibraryPlaceholderScreen(
-                        queueCount = queueState.items.size,
-                        addonsCount = addons.size,
+                    MainTab.LIBRARY -> LibraryScreen(
+                        currentTrackKey = currentTrack?.stableKey,
                         bottomPadding = contentBottomPadding,
-                        onOpenQueue = { showQueueSheet = true },
+                        onPlayTracks = playTracks,
+                        onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
+                        onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
+                        onOpenLocalPlaylist = { detailStack.add(DetailRoute.LocalPlaylistPage(it)) },
                         onOpenAddons = { showAddonsSheet = true },
+                        onTrackMore = { actionTrack = it },
                     )
                 }
             }
@@ -395,12 +417,24 @@ private fun LyrqPlayerApp() {
     }
 
     actionTrack?.let { track ->
+        val isLiked = track.stableKey in likedKeys
+        val isDownloaded = track.stableKey in downloadedKeys
+        val isDownloading = track.stableKey in dlProgress
         TrackActionSheet(
             track = track,
+            isLiked = isLiked,
+            isDownloaded = isDownloaded,
+            isDownloading = isDownloading,
             onDismiss = { actionTrack = null },
             onPlayNow = { PlayerService.instance?.playTracks(listOf(track), 0) },
             onPlayNext = { PlayerService.instance?.playNext(track) },
             onAddToQueue = { PlayerService.instance?.addToQueue(track) },
+            onToggleLike = { AppContainer.library.toggleLike(track) },
+            onAddToPlaylist = { playlistPickerTrack = track },
+            onDownloadToggle = {
+                if (isDownloaded) AppContainer.downloadManager.remove(track.stableKey)
+                else AppContainer.downloadManager.download(track)
+            },
             onStartRadio = {
                 scope.launch {
                     val radio = AppContainer.sourceResolver.getRadio(track.id)
@@ -414,6 +448,13 @@ private fun LyrqPlayerApp() {
             onGoToArtist = { artistId ->
                 detailStack.add(DetailRoute.ArtistPage(Artist(id = artistId, name = track.artist.ifBlank { "Artist" }, artworkUrl = track.artworkUrl)))
             },
+        )
+    }
+
+    playlistPickerTrack?.let { track ->
+        AddToPlaylistSheet(
+            track = track,
+            onDismiss = { playlistPickerTrack = null },
         )
     }
 }
@@ -453,58 +494,6 @@ private fun BottomNavBar(
                     color = if (selected) Color.White else PlayerColors.TextMuted,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun LibraryPlaceholderScreen(
-    queueCount: Int,
-    addonsCount: Int,
-    bottomPadding: androidx.compose.ui.unit.Dp,
-    onOpenQueue: () -> Unit,
-    onOpenAddons: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
-            .padding(bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Library", style = MaterialTheme.typography.headlineLarge, color = PlayerColors.TextPrimary)
-        Text(
-            "Liked songs, custom playlists, history, and offline downloads land in Phase 5 (Room DB).",
-            style = MaterialTheme.typography.bodyMedium,
-            color = PlayerColors.TextMuted,
-        )
-        Spacer(Modifier.height(6.dp))
-        LibraryShortcutRow("Current Queue", "$queueCount track${if (queueCount == 1) "" else "s"} queued", AppIcons.Queue, onOpenQueue)
-        LibraryShortcutRow("Sources & Addons", "$addonsCount configured", AppIcons.Settings, onOpenAddons)
-    }
-}
-
-@Composable
-private fun LibraryShortcutRow(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(PlayerColors.SurfaceElevated)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Icon(icon, contentDescription = null, tint = PlayerColors.Accent, modifier = Modifier.size(22.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted)
         }
     }
 }

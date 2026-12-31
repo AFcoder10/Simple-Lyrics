@@ -204,6 +204,63 @@ object AppIcons {
 
     val ChevronDown: ImageVector by lazy { ArrowDown }
 
+    val HeartOutline: ImageVector by lazy {
+        icon("HeartOutline") {
+            path(stroke = SolidColor(Color.White), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 20f)
+                curveTo(12f, 20f, 4.5f, 15.2f, 4.5f, 9.6f)
+                curveTo(4.5f, 7.1f, 6.4f, 5.2f, 8.8f, 5.2f)
+                curveTo(10.3f, 5.2f, 11.4f, 6.0f, 12f, 7.0f)
+                curveTo(12.6f, 6.0f, 13.7f, 5.2f, 15.2f, 5.2f)
+                curveTo(17.6f, 5.2f, 19.5f, 7.1f, 19.5f, 9.6f)
+                curveTo(19.5f, 15.2f, 12f, 20f, 12f, 20f)
+                close()
+            }
+        }
+    }
+
+    val HeartFilled: ImageVector by lazy {
+        icon("HeartFilled") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 20f)
+                curveTo(12f, 20f, 4.5f, 15.2f, 4.5f, 9.6f)
+                curveTo(4.5f, 7.1f, 6.4f, 5.2f, 8.8f, 5.2f)
+                curveTo(10.3f, 5.2f, 11.4f, 6.0f, 12f, 7.0f)
+                curveTo(12.6f, 6.0f, 13.7f, 5.2f, 15.2f, 5.2f)
+                curveTo(17.6f, 5.2f, 19.5f, 7.1f, 19.5f, 9.6f)
+                curveTo(19.5f, 15.2f, 12f, 20f, 12f, 20f)
+                close()
+            }
+        }
+    }
+
+    val Download: ImageVector by lazy {
+        icon("Download") {
+            path(stroke = SolidColor(Color.White), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 4f); lineTo(12f, 15f)
+                moveTo(7.5f, 10.5f); lineTo(12f, 15f); lineTo(16.5f, 10.5f)
+                moveTo(5f, 19.5f); lineTo(19f, 19.5f)
+            }
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        icon("Check") {
+            path(stroke = SolidColor(Color.White), strokeLineWidth = 2.1f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(5f, 12.5f); lineTo(9.8f, 17.2f); lineTo(19f, 7.5f)
+            }
+        }
+    }
+
+    val Plus: ImageVector by lazy {
+        icon("Plus") {
+            path(stroke = SolidColor(Color.White), strokeLineWidth = 2.1f, strokeLineCap = StrokeCap.Round) {
+                moveTo(12f, 5f); lineTo(12f, 19f)
+                moveTo(5f, 12f); lineTo(19f, 12f)
+            }
+        }
+    }
+
     private inline fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

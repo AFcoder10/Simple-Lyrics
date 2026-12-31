@@ -16,10 +16,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,12 +31,15 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -65,15 +70,17 @@ import com.lyrq.player.core.Artist
 import com.lyrq.player.core.Playlist
 import com.lyrq.player.core.Track
 import com.lyrq.player.data.library.PlaylistEntity
-import com.lyrq.player.data.sources.AddonStore
 import com.lyrq.player.playback.PlayerService
 import com.lyrq.player.ui.AddToPlaylistSheet
 import com.lyrq.player.ui.AddonsSheet
 import com.lyrq.player.ui.AlbumDetailScreen
 import com.lyrq.player.ui.AppIcons
 import com.lyrq.player.ui.ArtistDetailScreen
+import com.lyrq.player.ui.GlassPrefs
 import com.lyrq.player.ui.HomeScreen
+import com.lyrq.player.ui.LayoutTokens
 import com.lyrq.player.ui.LibraryScreen
+import com.lyrq.player.ui.LocalLiveBlurEnabled
 import com.lyrq.player.ui.LocalPlaylistDetailScreen
 import com.lyrq.player.ui.LyrqPlayerTheme
 import com.lyrq.player.ui.MiniPlayerPill
@@ -83,13 +90,17 @@ import com.lyrq.player.ui.QueueSheet
 import com.lyrq.player.ui.SearchScreen
 import com.lyrq.player.ui.SettingsScreen
 import com.lyrq.player.ui.TrackActionSheet
+import com.lyrq.player.ui.liveGlassPill
 import com.lyrq.player.ui.nowplaying.NowPlayingScreen
+import com.lyrq.player.ui.pressScale
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.launch
 
-private enum class MainTab(val label: String, val icon: ImageVector) {
-    HOME("Home", AppIcons.Home),
-    SEARCH("Search", AppIcons.Search),
-    LIBRARY("Library", AppIcons.Library),
+private enum class MainTab(val label: String, val icon: ImageVector, val activeIcon: ImageVector) {
+    HOME("Home", AppIcons.HomeOutline, AppIcons.Home),
+    LIBRARY("Library", AppIcons.Library, AppIcons.Library),
+    SEARCH("Search", AppIcons.Search, AppIcons.Search),
 }
 
 private sealed interface DetailRoute {
@@ -108,9 +119,12 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            LyrqPlayerTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = PlayerColors.Bg) {
-                    LyrqPlayerApp()
+            val liveBlurEnabled by GlassPrefs.liveBlurEnabled.collectAsState()
+            CompositionLocalProvider(LocalLiveBlurEnabled provides liveBlurEnabled) {
+                LyrqPlayerTheme {
+                    Surface(modifier = Modifier.fillMaxSize(), color = PlayerColors.Bg) {
+                        LyrqPlayerApp()
+                    }
                 }
             }
         }
@@ -121,9 +135,9 @@ class MainActivity : ComponentActivity() {
 private fun LyrqPlayerApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val addons by AddonStore.addons.collectAsState()
     val queueState by AppContainer.queueManager.state.collectAsState()
     val activeStream by AppContainer.activeStream.collectAsState()
+    val hazeState = remember { HazeState() }
 
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     val detailStack = remember { mutableStateListOf<DetailRoute>() }
@@ -141,7 +155,6 @@ private fun LyrqPlayerApp() {
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
-    var buffering by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var positionMs by remember { mutableLongStateOf(queueState.lastPositionMs) }
     var durationMs by remember { mutableLongStateOf(queueState.currentTrack?.durationMs ?: 0L) }
@@ -164,7 +177,6 @@ private fun LyrqPlayerApp() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                buffering = playbackState == Player.STATE_BUFFERING
                 activeCtrl?.let {
                     if (it.duration > 0L) durationMs = it.duration
                     positionMs = it.currentPosition.coerceAtLeast(0L)
@@ -181,7 +193,6 @@ private fun LyrqPlayerApp() {
                     activeCtrl = c
                     c.addListener(listener)
                     isPlaying = c.isPlaying
-                    buffering = c.playbackState == Player.STATE_BUFFERING
                     if (c.duration > 0L) durationMs = c.duration
                     positionMs = c.currentPosition.coerceAtLeast(0L)
                     controller = c
@@ -222,7 +233,7 @@ private fun LyrqPlayerApp() {
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hasMiniPlayer = currentTrack != null
-    val contentBottomPadding = navBarBottom + 66.dp + if (hasMiniPlayer) 72.dp else 0.dp
+    val contentBottomPadding = navBarBottom + 86.dp + if (hasMiniPlayer) 68.dp else 0.dp
 
     val playTracks: (List<Track>, Int, Boolean) -> Unit = { tracks, index, shuffle ->
         errorMsg = null
@@ -234,11 +245,18 @@ private fun LyrqPlayerApp() {
         PlayerService.instance?.playTracks(tracks, index)
     }
 
+    val npEase = remember { CubicBezierEasing(0.32f, 0f, 0.22f, 1f) }
+
     Box(modifier = Modifier.fillMaxSize().background(PlayerColors.Bg)) {
-        // Active Screen / Detail Route
-        Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            val topDetail = detailStack.lastOrNull()
-            if (topDetail != null) {
+        // Main Active Content (marked as Haze source so bottom nav, search orb, and mini-player blur live!)
+        val topDetail = detailStack.lastOrNull()
+        if (topDetail != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .hazeSource(state = hazeState),
+            ) {
                 when (topDetail) {
                     is DetailRoute.AlbumPage -> AlbumDetailScreen(
                         seedAlbum = topDetail.album,
@@ -274,30 +292,44 @@ private fun LyrqPlayerApp() {
                         onTrackMore = { actionTrack = it },
                     )
                 }
-            } else {
-                when (activeTab) {
-                    MainTab.HOME -> HomeScreen(
+            }
+        } else {
+            when (activeTab) {
+                MainTab.HOME -> HomeScreen(
+                    hazeState = hazeState,
+                    currentTrackKey = currentTrack?.stableKey,
+                    recentTracks = history.take(6).ifEmpty { queueState.items.take(6) },
+                    bottomPadding = contentBottomPadding,
+                    onPlayTracks = { tracks, idx -> playTracks(tracks, idx, false) },
+                    onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
+                    onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
+                    onOpenPlaylist = { detailStack.add(DetailRoute.PlaylistPage(it)) },
+                    onOpenSettings = { showSettings = true },
+                    onTrackMore = { actionTrack = it },
+                )
+                MainTab.SEARCH -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .hazeSource(state = hazeState),
+                ) {
+                    SearchScreen(
                         currentTrackKey = currentTrack?.stableKey,
-                        recentTracks = history.take(6).ifEmpty { queueState.items.take(6) },
-                        addonsCount = addons.count { it.enabled },
                         bottomPadding = contentBottomPadding,
                         onPlayTracks = { tracks, idx -> playTracks(tracks, idx, false) },
                         onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
                         onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
                         onOpenPlaylist = { detailStack.add(DetailRoute.PlaylistPage(it)) },
-                        onOpenAddons = { showSettings = true },
                         onTrackMore = { actionTrack = it },
                     )
-                    MainTab.SEARCH -> SearchScreen(
-                        currentTrackKey = currentTrack?.stableKey,
-                        bottomPadding = contentBottomPadding,
-                        onPlayTracks = { tracks, idx -> playTracks(tracks, idx, false) },
-                        onOpenAlbum = { detailStack.add(DetailRoute.AlbumPage(it)) },
-                        onOpenArtist = { detailStack.add(DetailRoute.ArtistPage(it)) },
-                        onOpenPlaylist = { detailStack.add(DetailRoute.PlaylistPage(it)) },
-                        onTrackMore = { actionTrack = it },
-                    )
-                    MainTab.LIBRARY -> LibraryScreen(
+                }
+                MainTab.LIBRARY -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .hazeSource(state = hazeState),
+                ) {
+                    LibraryScreen(
                         currentTrackKey = currentTrack?.stableKey,
                         bottomPadding = contentBottomPadding,
                         onPlayTracks = playTracks,
@@ -311,18 +343,14 @@ private fun LyrqPlayerApp() {
             }
         }
 
-        // Bottom Floating Chrome: Error toast + Mini-Player Pill + Bottom Navigation Bar
+        // Floating BitChord Live-Glass Bottom Chrome (Mini-Player Capsule + Tab Pill + Search Orb)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, PlayerColors.Bg.copy(alpha = 0.92f), PlayerColors.Bg),
-                    ),
-                )
-                .padding(bottom = navBarBottom),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = LayoutTokens.PageGutter - 4.dp)
+                .padding(bottom = navBarBottom + 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             errorMsg?.let { msg ->
                 Text(
@@ -331,17 +359,16 @@ private fun LyrqPlayerApp() {
                     color = PlayerColors.Error,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PlayerColors.SurfaceElevated)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PlayerColors.SurfaceGrouped.copy(alpha = 0.92f))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
 
             currentTrack?.let { track ->
                 MiniPlayerPill(
                     track = track,
-                    stream = activeStream,
+                    hazeState = hazeState,
                     isPlaying = isPlaying,
                     progressProvider = { if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f },
                     onTogglePlay = {
@@ -350,21 +377,21 @@ private fun LyrqPlayerApp() {
                     },
                     onSkipNext = { controller?.seekToNext() },
                     onSkipPrev = { controller?.seekToPrevious() },
-                    onOpenQueue = { showQueueSheet = true },
                     onExpand = { showNowPlaying = true },
                 )
             }
 
-            BottomNavBar(
+            BitChordGlassNavRow(
                 activeTab = activeTab,
+                hazeState = hazeState,
                 onSelectTab = { tab ->
                     detailStack.clear()
                     activeTab = tab
                 },
             )
         }
-        // Full-bleed Now Playing overlay (no peeking headers, 0 ms drift direct ExoPlayer clock!)
-        val npEase = remember { CubicBezierEasing(0.32f, 0f, 0.22f, 1f) }
+
+        // Full-bleed Now Playing overlay (direct reactive positionMs -> 0 ms drift, 60 fps lyrics)
         AnimatedVisibility(
             visible = showNowPlaying && currentTrack != null,
             enter = slideInVertically(tween(380, easing = npEase)) { it / 2 } + fadeIn(tween(260, easing = npEase)),
@@ -397,6 +424,7 @@ private fun LyrqPlayerApp() {
                 )
             }
         }
+
         // Full-bleed Settings overlay
         AnimatedVisibility(
             visible = showSettings,
@@ -412,7 +440,6 @@ private fun LyrqPlayerApp() {
         }
     }
 
-    // Bottom Sheets
     if (showQueueSheet) {
         QueueSheet(
             queueState = queueState,
@@ -466,48 +493,84 @@ private fun LyrqPlayerApp() {
     }
 
     playlistPickerTrack?.let { track ->
-        AddToPlaylistSheet(
-            track = track,
-            onDismiss = { playlistPickerTrack = null },
-        )
+        AddToPlaylistSheet(track = track, onDismiss = { playlistPickerTrack = null })
     }
 }
 
+/**
+ * BitChord's signature bottom chrome: wide live-blurred glass tab pill (Home + Library)
+ * paired with a standalone circular Search glass orb on the right.
+ */
 @Composable
-private fun BottomNavBar(
+private fun BitChordGlassNavRow(
     activeTab: MainTab,
+    hazeState: HazeState,
     onSelectTab: (MainTab) -> Unit,
 ) {
+    val blurOn = LocalLiveBlurEnabled.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(62.dp)
-            .padding(horizontal = 24.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        MainTab.entries.forEach { tab ->
-            val selected = tab == activeTab
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onSelectTab(tab) }
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Icon(
-                    imageVector = tab.icon,
-                    contentDescription = tab.label,
-                    tint = if (selected) PlayerColors.Accent else PlayerColors.TextMuted,
-                    modifier = Modifier.size(22.dp),
-                )
-                Text(
-                    text = tab.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) Color.White else PlayerColors.TextMuted,
-                )
+        // Wide Tab Pill: Home + Library
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(60.dp)
+                .liveGlassPill(hazeState, CircleShape, blurEnabled = blurOn, tintAlpha = 0.50f, blurRadiusDp = 26f)
+                .padding(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(MainTab.HOME, MainTab.LIBRARY).forEach { tab ->
+                val selected = tab == activeTab
+                val interaction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .pressScale(interaction, 0.96f)
+                        .clip(CircleShape)
+                        .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                        .clickable(interactionSource = interaction, indication = null) { onSelectTab(tab) },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (selected) tab.activeIcon else tab.icon,
+                        contentDescription = tab.label,
+                        tint = if (selected) Color.White else PlayerColors.TextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) Color.White else PlayerColors.TextSecondary,
+                        maxLines = 1,
+                    )
+                }
             }
+        }
+
+        // Standalone Search Live-Blurred Glass Orb
+        val searchSelected = activeTab == MainTab.SEARCH
+        val searchInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .size(60.dp)
+                .pressScale(searchInteraction, 0.92f)
+                .liveGlassPill(hazeState, CircleShape, blurEnabled = blurOn, tintAlpha = 0.50f, blurRadiusDp = 26f)
+                .background(if (searchSelected) Color.White else Color.Transparent)
+                .clickable(interactionSource = searchInteraction, indication = null) { onSelectTab(MainTab.SEARCH) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = AppIcons.Search,
+                contentDescription = "Search",
+                tint = if (searchSelected) Color.Black else Color.White,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }

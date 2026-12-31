@@ -1,9 +1,9 @@
 package com.lyrq.player.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -21,52 +22,52 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lyrq.player.core.StreamInfo
 import com.lyrq.player.core.Track
-import com.lyrq.player.core.extractVibrantAccent
+import dev.chrisbanes.haze.HazeState
 
 /**
- * Floating Mini-Player pill anchored above the bottom nav bar.
+ * BitChord-inspired floating live-blurred glass Mini-Player capsule.
+ * Samples scrolling content underneath via [hazeState] (hardware RenderEffect, 0.33x scale).
  * Swipe left/right to skip next/previous; tap to open full-bleed Now Playing.
  */
 @Composable
 fun MiniPlayerPill(
     track: Track,
-    stream: StreamInfo?,
+    hazeState: HazeState,
     isPlaying: Boolean,
     progressProvider: () -> Float,
     onTogglePlay: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
-    onOpenQueue: () -> Unit,
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var accent by remember(track.artworkUrl) { mutableStateOf(Color(0xFF28202A)) }
+    val blurOn = LocalLiveBlurEnabled.current
+    val interaction = remember { MutableInteractionSource() }
+    val capsuleShape = CircleShape
+    val artShape = RoundedCornerShape(8.dp)
     var dragTotal by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(accent.copy(alpha = 0.42f), PlayerColors.SurfaceGlass),
-                ),
+            .pressScale(interaction, 0.975f)
+            .liveGlassPill(
+                hazeState = hazeState,
+                shape = capsuleShape,
+                blurEnabled = blurOn,
+                tintAlpha = 0.52f,
+                blurRadiusDp = 28f,
             )
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
             .pointerInput(track.stableKey) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragTotal = 0f },
@@ -80,73 +81,73 @@ fun MiniPlayerPill(
                     },
                 )
             }
-            .clickable(onClick = onExpand),
+            .clickable(interactionSource = interaction, indication = null, onClick = onExpand),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Crisp top playback progress hairline
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(Color.White.copy(alpha = 0.10f)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progressProvider().coerceIn(0f, 1f))
-                        .height(2.dp)
-                        .background(PlayerColors.Accent),
-                )
-            }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .height(58.dp)
+                    .padding(start = 8.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ArtworkImage(
                     url = track.artworkUrl,
                     contentDescription = track.title,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.size(44.dp),
-                    onBitmapLoaded = { bmp -> extractVibrantAccent(bmp)?.let { accent = it } },
+                    shape = artShape,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .thumbnailBorder(artShape),
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
+                        color = PlayerColors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = buildString {
-                            append(track.artist)
-                            stream?.let { append(" • ${it.qualityBadge}") }
-                        },
+                        text = track.artist,
                         style = MaterialTheme.typography.bodySmall,
                         color = PlayerColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onTogglePlay) {
+                IconButton(onClick = onTogglePlay, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = if (isPlaying) AppIcons.Pause else AppIcons.Play,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color.White,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-                IconButton(onClick = onOpenQueue) {
-                    Icon(
-                        imageVector = AppIcons.Queue,
-                        contentDescription = "Queue",
-                        tint = PlayerColors.TextSecondary,
                         modifier = Modifier.size(22.dp),
                     )
                 }
+                IconButton(onClick = onSkipNext, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = AppIcons.SkipNext,
+                        contentDescription = "Next",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            // Whisper-thin monochrome bottom progress hairline
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .height(1.5.dp)
+                    .background(Color.White.copy(alpha = 0.12f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progressProvider().coerceIn(0f, 1f))
+                        .height(1.5.dp)
+                        .background(Color.White.copy(alpha = 0.90f)),
+                )
             }
         }
     }

@@ -62,6 +62,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.9.2")
     implementation("androidx.media3:media3-session:1.9.2")
 
+    // Live hardware-accelerated RenderEffect backdrop blur (same library BitChord uses)
+    implementation("dev.chrisbanes.haze:haze:1.3.1")
+    implementation("dev.chrisbanes.haze:haze-materials:1.3.1")
+
     // Room database for Library (liked songs, playlists, saved albums/artists, history, downloads)
     val roomVersion = "2.7.2"
     implementation("androidx.room:room-runtime:$roomVersion")

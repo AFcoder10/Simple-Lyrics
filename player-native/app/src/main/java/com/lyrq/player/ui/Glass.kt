@@ -138,7 +138,7 @@ fun Modifier.liveGlassPill(
     val blurLayer = rememberGraphicsLayer()
     val density = LocalDensity.current
     val blurPx = remember(density, blurRadiusDp) { with(density) { blurRadiusDp.dp.toPx() }.coerceAtLeast(1f) }
-    val blurEffect = remember(blurPx) { BlurEffect(blurPx, blurPx, TileMode.CLAMP) }
+    val blurEffect = remember(blurPx) { BlurEffect(blurPx, blurPx, TileMode.Clamp) }
     val pad = remember(blurPx) { blurPx.roundToInt().coerceIn(4, 64) }
     var selfOrigin by remember { mutableStateOf(Offset.Zero) }
 
@@ -211,7 +211,7 @@ fun Modifier.liveGlassHeader(
             if (w > 0 && h > 0 && backdrop.sourceSize.width > 0 && backdrop.sourceSize.height > 0) {
                 val dx = selfOrigin.x - backdrop.sourceOrigin.x
                 val dy = selfOrigin.y - backdrop.sourceOrigin.y
-                blurLayer.renderEffect = BlurEffect(blurPx, blurPx, TileMode.CLAMP)
+                blurLayer.renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
                 blurLayer.record(size = IntSize(w + pad * 2, h + pad * 2)) {
                     drawRect(PlayerColors.Bg)
                     translate(left = -(dx - pad), top = -(dy - pad)) {

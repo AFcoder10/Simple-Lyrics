@@ -32,7 +32,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lyrq.player.core.Track
-import dev.chrisbanes.haze.HazeState
 
 /**
  * BitChord-inspired floating live-blurred glass Mini-Player capsule.
@@ -42,7 +41,7 @@ import dev.chrisbanes.haze.HazeState
 @Composable
 fun MiniPlayerPill(
     track: Track,
-    hazeState: HazeState,
+    backdrop: AppBackdrop,
     isPlaying: Boolean,
     progressProvider: () -> Float,
     onTogglePlay: () -> Unit,
@@ -62,11 +61,11 @@ fun MiniPlayerPill(
             .fillMaxWidth()
             .pressScale(interaction, 0.975f)
             .liveGlassPill(
-                hazeState = hazeState,
+                backdrop = backdrop,
                 shape = capsuleShape,
                 blurEnabled = blurOn,
-                tintAlpha = 0.62f,
-                blurRadiusDp = 32f,
+                tintAlpha = 0.44f,
+                blurRadiusDp = 22f,
             )
             .pointerInput(track.stableKey) {
                 detectHorizontalDragGestures(

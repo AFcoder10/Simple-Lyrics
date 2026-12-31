@@ -56,8 +56,6 @@ import com.lyrq.player.core.Playlist
 import com.lyrq.player.core.SearchFilter
 import com.lyrq.player.core.ShelfItem
 import com.lyrq.player.core.Track
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 
 private val HOME_MOODS = listOf("Energize", "Relax", "Focus", "Workout", "Commute")
 
@@ -67,7 +65,7 @@ private val HOME_MOODS = listOf("Energize", "Relax", "Focus", "Workout", "Commut
  */
 @Composable
 fun HomeScreen(
-    hazeState: HazeState,
+    backdrop: AppBackdrop,
     currentTrackKey: String?,
     recentTracks: List<Track>,
     bottomPadding: Dp,
@@ -137,7 +135,7 @@ fun HomeScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = hazeState),
+                .backdropSource(backdrop),
             contentPadding = PaddingValues(top = statusBarTop + 70.dp, bottom = bottomPadding + 28.dp),
             verticalArrangement = Arrangement.spacedBy(LayoutTokens.SectionGap),
         ) {
@@ -353,7 +351,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .liveGlassHeader(hazeState, blurEnabled = blurOn, scrollFraction = headerBlurFraction)
+                .liveGlassHeader(backdrop, blurEnabled = blurOn, scrollFraction = headerBlurFraction)
                 .statusBarsPadding()
                 .padding(horizontal = LayoutTokens.PageGutter, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -367,7 +365,7 @@ fun HomeScreen(
             GlassCircleButton(
                 icon = AppIcons.Settings,
                 contentDescription = "Settings",
-                hazeState = hazeState,
+                backdrop = backdrop,
                 onClick = onOpenSettings,
             )
         }

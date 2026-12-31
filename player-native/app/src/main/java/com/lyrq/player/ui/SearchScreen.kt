@@ -58,8 +58,6 @@ import com.lyrq.player.core.Playlist
 import com.lyrq.player.core.SearchFilter
 import com.lyrq.player.core.SearchResult
 import com.lyrq.player.core.Track
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 
@@ -107,7 +105,7 @@ private val SEARCH_FILTERS = listOf(
 
 @Composable
 fun SearchScreen(
-    hazeState: HazeState? = null,
+    backdrop: AppBackdrop? = null,
     currentTrackKey: String?,
     bottomPadding: Dp,
     onPlayTracks: (List<Track>, Int) -> Unit,
@@ -158,7 +156,7 @@ fun SearchScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .let { if (hazeState != null) it.hazeSource(hazeState) else it },
+                .let { if (backdrop != null) it.backdropSource(backdrop) else it },
             contentPadding = PaddingValues(top = statusBarTop + 122.dp, bottom = bottomPadding + 24.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -321,7 +319,7 @@ fun SearchScreen(
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .let {
-                    if (hazeState != null) it.liveGlassHeader(hazeState, blurOn, headerBlurFraction)
+                    if (backdrop != null) it.liveGlassHeader(backdrop, blurOn, headerBlurFraction)
                     else it.background(PlayerColors.Bg)
                 }
                 .statusBarsPadding()

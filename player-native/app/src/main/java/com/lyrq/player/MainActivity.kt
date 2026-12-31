@@ -74,6 +74,7 @@ import com.lyrq.player.playback.PlayerService
 import com.lyrq.player.ui.AddToPlaylistSheet
 import com.lyrq.player.ui.AddonsSheet
 import com.lyrq.player.ui.AlbumDetailScreen
+import com.lyrq.player.ui.AppBackdrop
 import com.lyrq.player.ui.AppIcons
 import com.lyrq.player.ui.ArtistDetailScreen
 import com.lyrq.player.ui.GlassPrefs
@@ -90,11 +91,11 @@ import com.lyrq.player.ui.QueueSheet
 import com.lyrq.player.ui.SearchScreen
 import com.lyrq.player.ui.SettingsScreen
 import com.lyrq.player.ui.TrackActionSheet
+import com.lyrq.player.ui.backdropSource
 import com.lyrq.player.ui.liveGlassPill
 import com.lyrq.player.ui.nowplaying.NowPlayingScreen
 import com.lyrq.player.ui.pressScale
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
+import com.lyrq.player.ui.rememberAppBackdrop
 import kotlinx.coroutines.launch
 
 private enum class MainTab(val label: String, val icon: ImageVector, val activeIcon: ImageVector) {
@@ -137,7 +138,7 @@ private fun LyrqPlayerApp() {
     val scope = rememberCoroutineScope()
     val queueState by AppContainer.queueManager.state.collectAsState()
     val activeStream by AppContainer.activeStream.collectAsState()
-    val hazeState = remember { HazeState() }
+    val backdrop = rememberAppBackdrop()
 
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     val detailStack = remember { mutableStateListOf<DetailRoute>() }
@@ -255,7 +256,7 @@ private fun LyrqPlayerApp() {
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .hazeSource(state = hazeState),
+                    .backdropSource(backdrop),
             ) {
                 when (topDetail) {
                     is DetailRoute.AlbumPage -> AlbumDetailScreen(
@@ -296,7 +297,7 @@ private fun LyrqPlayerApp() {
         } else {
             when (activeTab) {
                 MainTab.HOME -> HomeScreen(
-                    hazeState = hazeState,
+                    backdrop = backdrop,
                     currentTrackKey = currentTrack?.stableKey,
                     recentTracks = history.take(6).ifEmpty { queueState.items.take(6) },
                     bottomPadding = contentBottomPadding,
@@ -308,7 +309,7 @@ private fun LyrqPlayerApp() {
                     onTrackMore = { actionTrack = it },
                 )
                 MainTab.SEARCH -> SearchScreen(
-                    hazeState = hazeState,
+                    backdrop = backdrop,
                     currentTrackKey = currentTrack?.stableKey,
                     bottomPadding = contentBottomPadding,
                     onPlayTracks = { tracks, idx -> playTracks(tracks, idx, false) },
@@ -318,7 +319,7 @@ private fun LyrqPlayerApp() {
                     onTrackMore = { actionTrack = it },
                 )
                 MainTab.LIBRARY -> LibraryScreen(
-                    hazeState = hazeState,
+                    backdrop = backdrop,
                     currentTrackKey = currentTrack?.stableKey,
                     bottomPadding = contentBottomPadding,
                     onPlayTracks = playTracks,
@@ -356,7 +357,7 @@ private fun LyrqPlayerApp() {
             currentTrack?.let { track ->
                 MiniPlayerPill(
                     track = track,
-                    hazeState = hazeState,
+                    backdrop = backdrop,
                     isPlaying = isPlaying,
                     progressProvider = { if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f },
                     onTogglePlay = {
@@ -371,7 +372,7 @@ private fun LyrqPlayerApp() {
 
             BitChordGlassNavRow(
                 activeTab = activeTab,
-                hazeState = hazeState,
+                backdrop = backdrop,
                 onSelectTab = { tab ->
                     detailStack.clear()
                     activeTab = tab
@@ -492,7 +493,7 @@ private fun LyrqPlayerApp() {
 @Composable
 private fun BitChordGlassNavRow(
     activeTab: MainTab,
-    hazeState: HazeState,
+    backdrop: AppBackdrop,
     onSelectTab: (MainTab) -> Unit,
 ) {
     val blurOn = LocalLiveBlurEnabled.current
@@ -506,7 +507,7 @@ private fun BitChordGlassNavRow(
             modifier = Modifier
                 .weight(1f)
                 .height(60.dp)
-                .liveGlassPill(hazeState, CircleShape, blurEnabled = blurOn, tintAlpha = 0.50f, blurRadiusDp = 26f)
+                .liveGlassPill(backdrop, CircleShape, blurEnabled = blurOn, tintAlpha = 0.42f, blurRadiusDp = 22f)
                 .padding(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -548,7 +549,7 @@ private fun BitChordGlassNavRow(
             modifier = Modifier
                 .size(60.dp)
                 .pressScale(searchInteraction, 0.92f)
-                .liveGlassPill(hazeState, CircleShape, blurEnabled = blurOn, tintAlpha = 0.50f, blurRadiusDp = 26f)
+                .liveGlassPill(backdrop, CircleShape, blurEnabled = blurOn, tintAlpha = 0.42f, blurRadiusDp = 22f)
                 .background(if (searchSelected) Color.White else Color.Transparent)
                 .clickable(interactionSource = searchInteraction, indication = null) { onSelectTab(MainTab.SEARCH) },
             contentAlignment = Alignment.Center,

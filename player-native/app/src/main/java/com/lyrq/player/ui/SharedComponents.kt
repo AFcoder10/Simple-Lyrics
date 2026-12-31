@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyrq.player.core.Track
-import dev.chrisbanes.haze.HazeState
 
 @Composable
 fun SectionHeader(
@@ -135,14 +134,14 @@ fun GlassCircleButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
-    hazeState: HazeState? = null,
+    backdrop: AppBackdrop? = null,
     size: Dp = LayoutTokens.CircleBtnSize,
     modifier: Modifier = Modifier,
 ) {
-    val blurOn = LocalLiveBlurEnabled.current && hazeState != null
+    val blurOn = LocalLiveBlurEnabled.current && backdrop != null
     val interaction = remember { MutableInteractionSource() }
-    val bgMod = if (blurOn) {
-        Modifier.liveGlassPill(hazeState, CircleShape, blurEnabled = true, tintAlpha = 0.48f, blurRadiusDp = 22f)
+    val bgMod = if (blurOn && backdrop != null) {
+        Modifier.liveGlassPill(backdrop, CircleShape, blurEnabled = true, tintAlpha = 0.44f, blurRadiusDp = 18f)
     } else {
         Modifier
             .clip(CircleShape)

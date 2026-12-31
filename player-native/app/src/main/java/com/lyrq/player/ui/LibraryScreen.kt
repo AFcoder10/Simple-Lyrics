@@ -60,8 +60,6 @@ import com.lyrq.player.core.AppContainer
 import com.lyrq.player.core.Artist
 import com.lyrq.player.core.Track
 import com.lyrq.player.data.library.PlaylistEntity
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.launch
 
 private enum class LibraryTab(val label: String) {
@@ -83,7 +81,7 @@ private enum class TrackSort(val label: String) {
 
 @Composable
 fun LibraryScreen(
-    hazeState: HazeState? = null,
+    backdrop: AppBackdrop? = null,
     currentTrackKey: String?,
     bottomPadding: Dp,
     onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
@@ -135,7 +133,7 @@ fun LibraryScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .let { if (hazeState != null) it.hazeSource(hazeState) else it },
+                .let { if (backdrop != null) it.backdropSource(backdrop) else it },
             contentPadding = PaddingValues(top = statusBarTop + 70.dp, bottom = bottomPadding + 24.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -429,7 +427,7 @@ fun LibraryScreen(
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .let {
-                    if (hazeState != null) it.liveGlassHeader(hazeState, blurOn, headerBlurFraction)
+                    if (backdrop != null) it.liveGlassHeader(backdrop, blurOn, headerBlurFraction)
                     else it.background(PlayerColors.Bg)
                 }
                 .statusBarsPadding()
@@ -442,13 +440,13 @@ fun LibraryScreen(
                 GlassCircleButton(
                     icon = AppIcons.Plus,
                     contentDescription = "New playlist",
-                    hazeState = hazeState,
+                    backdrop = backdrop,
                     onClick = { showCreateDialog = true },
                 )
                 GlassCircleButton(
                     icon = AppIcons.Settings,
                     contentDescription = "Settings",
-                    hazeState = hazeState,
+                    backdrop = backdrop,
                     onClick = onOpenAddons,
                 )
             }

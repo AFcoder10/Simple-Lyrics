@@ -65,8 +65,8 @@ fun MiniPlayerPill(
                 hazeState = hazeState,
                 shape = capsuleShape,
                 blurEnabled = blurOn,
-                tintAlpha = 0.52f,
-                blurRadiusDp = 28f,
+                tintAlpha = 0.62f,
+                blurRadiusDp = 32f,
             )
             .pointerInput(track.stableKey) {
                 detectHorizontalDragGestures(

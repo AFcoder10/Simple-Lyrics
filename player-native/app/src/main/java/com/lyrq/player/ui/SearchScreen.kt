@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -148,6 +151,7 @@ fun SearchScreen(
     }
 
     val filterIdx = SEARCH_FILTERS.indexOfFirst { it.first == filter }.coerceAtLeast(0)
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     Box(modifier = Modifier.fillMaxSize().background(PlayerColors.Bg)) {
         LazyColumn(
@@ -155,7 +159,7 @@ fun SearchScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .let { if (hazeState != null) it.hazeSource(hazeState) else it },
-            contentPadding = PaddingValues(top = 128.dp, bottom = bottomPadding + 24.dp),
+            contentPadding = PaddingValues(top = statusBarTop + 122.dp, bottom = bottomPadding + 24.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             item("search_filters") {

@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -125,6 +128,9 @@ fun HomeScreen(
             .take(8)
     }
 
+    val topPickKeys = remember(topPicks) { topPicks.mapTo(HashSet()) { itemKey(it) } }
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
     Box(modifier = Modifier.fillMaxSize().background(PlayerColors.Bg)) {
         // Scrollable content tagged as Haze backdrop source for BOTH top header & bottom chrome
         LazyColumn(
@@ -132,7 +138,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(state = hazeState),
-            contentPadding = PaddingValues(top = 68.dp, bottom = bottomPadding + 28.dp),
+            contentPadding = PaddingValues(top = statusBarTop + 70.dp, bottom = bottomPadding + 28.dp),
             verticalArrangement = Arrangement.spacedBy(LayoutTokens.SectionGap),
         ) {
             // 1. Mood Filter Pills (tap active pill to clear)
@@ -280,8 +286,12 @@ fun HomeScreen(
                     }
                 }
 
-                // 6. Clean Uniform Shelves (no duplicate clutter)
-                items(shelves, key = { "shelf_${it.title}" }) { shelf ->
+                // 6. Clean Uniform Shelves (deduplicated against Top Picks so artwork never repeats right underneath!)
+                val dedupedShelves = shelves.mapNotNull { shelf ->
+                    val filtered = shelf.items.filterNot { itemKey(it) in topPickKeys }
+                    if (filtered.size >= 2) shelf.copy(items = filtered) else null
+                }
+                items(dedupedShelves, key = { "shelf_${it.title}" }) { shelf ->
                     val trackItems = shelf.items.filterIsInstance<ShelfItem.TrackItem>()
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SectionHeader(title = shelf.title)
@@ -437,43 +447,28 @@ private fun TopPickPosterCard(
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(14.dp)
 
-    Box(
+    // Caption sits cleanly BELOW the artwork so baked-in playlist cover text never collides!
+    Column(
         modifier = Modifier
             .width(172.dp)
-            .height(220.dp)
             .pressScale(interaction, 0.96f)
-            .clip(shape)
-            .background(PlayerColors.SurfaceElevated)
-            .thumbnailBorder(shape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         ArtworkImage(
             url = art,
             contentDescription = title,
             shape = shape,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(86.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)),
-                    ),
-                ),
+                .width(172.dp)
+                .height(210.dp)
+                .thumbnailBorder(shape),
         )
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-        ) {
+        Spacer(Modifier.height(8.dp))
+        Column(modifier = Modifier.height(38.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                color = PlayerColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -481,7 +476,7 @@ private fun TopPickPosterCard(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.72f),
+                color = PlayerColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

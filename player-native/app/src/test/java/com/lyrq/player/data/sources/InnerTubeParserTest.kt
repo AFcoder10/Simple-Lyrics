@@ -108,4 +108,108 @@ class InnerTubeParserTest {
         assertEquals("MPREb_abc", result.albums[0].id)
         assertEquals("2016", result.albums[0].year)
     }
+
+    @Test
+    fun parseSearchResult_keepsOnlyOfficialAtvSongsAndDropsVideos() {
+        val json = """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "musicShelfRenderer": {
+                              "contents": [
+                                {
+                                  "musicResponsiveListItemRenderer": {
+                                    "playlistItemData": { "videoId": "atv_song" },
+                                    "overlay": {
+                                      "musicItemThumbnailOverlayRenderer": {
+                                        "content": {
+                                          "musicPlayButtonRenderer": {
+                                            "playNavigationEndpoint": {
+                                              "watchEndpoint": {
+                                                "videoId": "atv_song",
+                                                "watchEndpointMusicSupportedConfigs": {
+                                                  "watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "flexColumns": [
+                                      {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Freaky Friday"}]}}},
+                                      {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song • Lil Dicky • 3:36"}]}}}
+                                    ]
+                                  }
+                                },
+                                {
+                                  "musicResponsiveListItemRenderer": {
+                                    "playlistItemData": { "videoId": "omv_video" },
+                                    "overlay": {
+                                      "musicItemThumbnailOverlayRenderer": {
+                                        "content": {
+                                          "musicPlayButtonRenderer": {
+                                            "playNavigationEndpoint": {
+                                              "watchEndpoint": {
+                                                "videoId": "omv_video",
+                                                "watchEndpointMusicSupportedConfigs": {
+                                                  "watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_OMV"}
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "flexColumns": [
+                                      {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Freaky Friday (Official Video)"}]}}},
+                                      {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Lil Dicky • 4:10"}]}}}
+                                    ]
+                                  }
+                                },
+                                {
+                                  "musicResponsiveListItemRenderer": {
+                                    "playlistItemData": { "videoId": "ugc_junk" },
+                                    "overlay": {
+                                      "musicItemThumbnailOverlayRenderer": {
+                                        "content": {
+                                          "musicPlayButtonRenderer": {
+                                            "playNavigationEndpoint": {
+                                              "watchEndpoint": {
+                                                "videoId": "ugc_junk",
+                                                "watchEndpointMusicSupportedConfigs": {
+                                                  "watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_UGC"}
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "flexColumns": [
+                                      {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Freaky Friday Lyrics Video"}]}}},
+                                      {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Random Channel • 3:40"}]}}}
+                                    ]
+                                  }
+                                }
+                              ]
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+        val result = InnerTubeClient.parseSearchResult(json)
+        assertEquals(1, result.tracks.size)
+        assertEquals("atv_song", result.tracks[0].id)
+    }
 }

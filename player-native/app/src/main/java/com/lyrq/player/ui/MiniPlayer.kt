@@ -1,5 +1,10 @@
 package com.lyrq.player.ui
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -29,15 +34,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lyrq.player.core.Track
 
 /**
  * BitChord-inspired floating live-blurred glass Mini-Player capsule.
- * Samples scrolling content underneath via [hazeState] (hardware RenderEffect, 0.33x scale).
- * Swipe left/right to skip next/previous; tap to open full-bleed Now Playing.
+ * Swipe left/right to skip next/previous; tap to expand artwork smoothly into Now Playing.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MiniPlayerPill(
     track: Track,
@@ -48,6 +54,8 @@ fun MiniPlayerPill(
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
     onExpand: () -> Unit,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
     modifier: Modifier = Modifier,
 ) {
     val blurOn = LocalLiveBlurEnabled.current
@@ -55,6 +63,19 @@ fun MiniPlayerPill(
     val capsuleShape = CircleShape
     val artShape = RoundedCornerShape(8.dp)
     var dragTotal by remember { mutableFloatStateOf(0f) }
+    val fluidEase = remember { CubicBezierEasing(0.32f, 0f, 0.22f, 1f) }
+    val artSharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "np_album_art"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = { _, _ -> tween(durationMillis = 420, easing = fluidEase) },
+                resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
+            )
+        }
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = modifier
@@ -96,6 +117,7 @@ fun MiniPlayerPill(
                     shape = artShape,
                     modifier = Modifier
                         .size(42.dp)
+                        .then(artSharedMod)
                         .thumbnailBorder(artShape),
                 )
                 Spacer(Modifier.width(12.dp))

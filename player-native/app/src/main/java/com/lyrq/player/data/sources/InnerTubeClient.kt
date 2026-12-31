@@ -10,6 +10,8 @@ import com.lyrq.player.core.ShelfItem
 import com.lyrq.player.core.StreamInfo
 import com.lyrq.player.core.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -66,23 +68,38 @@ class InnerTubeClient : MusicSource {
 
     override suspend fun search(query: String, filter: SearchFilter): SearchResult =
         withContext(Dispatchers.IO) {
-            if (query.isBlank()) return@withContext SearchResult()
-            val body = JSONObject()
-                .put("context", webRemixContext())
-                .put("query", query.trim())
-                .apply {
-                    filterParam(filter)?.let { put("params", it) }
-                }
-            val resp = runCatching {
-                HttpUtil.postJson(
-                    url = "$BASE_MUSIC_URL/search?prettyPrint=false",
-                    jsonBody = body.toString(),
-                    headers = webHeaders(),
-                )
-            }.getOrNull() ?: return@withContext SearchResult()
-            if (!resp.isOk) return@withContext SearchResult()
-            parseSearchResult(resp.body)
+            val clean = query.trim()
+            if (clean.isEmpty()) return@withContext SearchResult()
+            if (filter != SearchFilter.ALL) {
+                return@withContext searchRaw(clean, filter)
+            }
+            // Fetch ALL (for albums/artists/playlists) + SONGS (strict official ATV tracks) in parallel.
+            coroutineScope {
+                val allDeferred = async { searchRaw(clean, SearchFilter.ALL) }
+                val songsDeferred = async { searchRaw(clean, SearchFilter.SONGS) }
+                val all = allDeferred.await()
+                val songs = songsDeferred.await()
+                all.copy(tracks = songs.tracks.ifEmpty { all.tracks })
+            }
         }
+
+    private fun searchRaw(query: String, filter: SearchFilter): SearchResult {
+        val body = JSONObject()
+            .put("context", webRemixContext())
+            .put("query", query)
+            .apply {
+                filterParam(filter)?.let { put("params", it) }
+            }
+        val resp = runCatching {
+            HttpUtil.postJson(
+                url = "$BASE_MUSIC_URL/search?prettyPrint=false",
+                jsonBody = body.toString(),
+                headers = webHeaders(),
+            )
+        }.getOrNull() ?: return SearchResult()
+        if (!resp.isOk) return SearchResult()
+        return parseSearchResult(resp.body)
+    }
 
     override suspend fun getHomeShelves(): List<HomeShelf> = withContext(Dispatchers.IO) {
         val body = JSONObject()
@@ -296,10 +313,64 @@ class InnerTubeClient : MusicSource {
 
         private fun filterParam(filter: SearchFilter): String? = when (filter) {
             SearchFilter.ALL -> null
-            SearchFilter.SONGS -> "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
-            SearchFilter.ALBUMS -> "EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D"
-            SearchFilter.ARTISTS -> "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D"
-            SearchFilter.PLAYLISTS -> "EgWKAQIoAWoKEAkQBRAKEAMQBA%3D%3D"
+            SearchFilter.SONGS -> "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+            SearchFilter.ALBUMS -> "EgWKAQIYAWoKEAkQBRAKEAMQBA=="
+            SearchFilter.ARTISTS -> "EgWKAQIgAWoKEAkQBRAKEAMQBA=="
+            SearchFilter.PLAYLISTS -> "EgWKAQIoAWoKEAkQBRAKEAMQBA=="
+        }
+
+        private const val MUSIC_VIDEO_TYPE_ATV = "MUSIC_VIDEO_TYPE_ATV"
+
+        internal fun isOfficialSong(videoType: String?): Boolean =
+            videoType == null || videoType == MUSIC_VIDEO_TYPE_ATV
+
+        internal fun extractMusicVideoType(renderer: JSONObject): String? {
+            val fromOverlay = renderer
+                .optJSONObject("overlay")
+                ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                ?.optJSONObject("content")
+                ?.optJSONObject("musicPlayButtonRenderer")
+                ?.optJSONObject("playNavigationEndpoint")
+                ?.optJSONObject("watchEndpoint")
+                ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                ?.optJSONObject("watchEndpointMusicConfig")
+                ?.optString("musicVideoType")
+                ?.takeIf { it.isNotBlank() }
+            if (fromOverlay != null) return fromOverlay
+
+            val fromNav = renderer
+                .optJSONObject("navigationEndpoint")
+                ?.optJSONObject("watchEndpoint")
+                ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                ?.optJSONObject("watchEndpointMusicConfig")
+                ?.optString("musicVideoType")
+                ?.takeIf { it.isNotBlank() }
+            if (fromNav != null) return fromNav
+
+            val fromTitleRun = renderer
+                .optJSONObject("title")
+                ?.optJSONArray("runs")
+                ?.optJSONObject(0)
+                ?.optJSONObject("navigationEndpoint")
+                ?.optJSONObject("watchEndpoint")
+                ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                ?.optJSONObject("watchEndpointMusicConfig")
+                ?.optString("musicVideoType")
+                ?.takeIf { it.isNotBlank() }
+            if (fromTitleRun != null) return fromTitleRun
+
+            val fromThumbnailOverlay = renderer
+                .optJSONObject("thumbnailOverlay")
+                ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                ?.optJSONObject("content")
+                ?.optJSONObject("musicPlayButtonRenderer")
+                ?.optJSONObject("playNavigationEndpoint")
+                ?.optJSONObject("watchEndpoint")
+                ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                ?.optJSONObject("watchEndpointMusicConfig")
+                ?.optString("musicVideoType")
+                ?.takeIf { it.isNotBlank() }
+            return fromThumbnailOverlay
         }
 
         private fun webRemixContext(): JSONObject = JSONObject().put(
@@ -546,7 +617,7 @@ class InnerTubeClient : MusicSource {
             return Playlist(id = playlistId, title = title, author = author, artworkUrl = artwork, trackCount = tracks.size, tracks = tracks)
         }
 
-        private fun parseRadioTracks(jsonText: String): List<Track> {
+        internal fun parseRadioTracks(jsonText: String): List<Track> {
             val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return emptyList()
             val items = root.optJSONObject("contents")
                 ?.optJSONObject("singleColumnMusicWatchNextResultsRenderer")
@@ -560,6 +631,7 @@ class InnerTubeClient : MusicSource {
             val out = mutableListOf<Track>()
             for (i in 0 until items.length()) {
                 val r = items.optJSONObject(i)?.optJSONObject("playlistPanelVideoRenderer") ?: continue
+                if (!isOfficialSong(extractMusicVideoType(r))) continue
                 val vid = r.optString("videoId").takeIf { it.isNotBlank() } ?: continue
                 val title = runsText(r.optJSONObject("title")).ifBlank { continue }
                 val artist = runsText(r.optJSONObject("longBylineText")).substringBefore(" • ").trim()
@@ -571,12 +643,14 @@ class InnerTubeClient : MusicSource {
         }
 
         private fun parseCardShelfTrack(card: JSONObject): Track? {
+            if (!isOfficialSong(extractMusicVideoType(card))) return null
             val nav = card.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
                 ?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
             val vid = nav?.optString("videoId")?.takeIf { it.isNotBlank() } ?: return null
             val title = runsText(card.optJSONObject("title")).ifBlank { return null }
             val subtitle = runsText(card.optJSONObject("subtitle"))
             val parts = subtitle.split(" • ").map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.any { it.equals("Video", true) || it.equals("Episode", true) }) return null
             val artist = parts.firstOrNull { !it.equals("Song", true) && !it.equals("Video", true) }.orEmpty()
             val dur = parts.lastOrNull()?.let(::parseDurationMs) ?: 0L
             return Track(id = vid, title = title, artist = artist, durationMs = dur, artworkUrl = bestThumbnail(card.optJSONObject("thumbnail")))
@@ -646,10 +720,15 @@ class InnerTubeClient : MusicSource {
         }
 
         private fun parseResponsiveTrack(renderer: JSONObject, videoId: String): Track? {
+            if (!isOfficialSong(extractMusicVideoType(renderer))) return null
             val cols = renderer.optJSONArray("flexColumns") ?: return null
             val title = flexColumnText(cols, 0).ifBlank { return null }
             val meta = flexColumnText(cols, 1)
-            val parts = meta.split(" • ").map { it.trim() }.filter { it.isNotEmpty() }
+            val rawParts = meta.split(" • ").map { it.trim() }.filter { it.isNotEmpty() }
+            if (rawParts.any { it.equals("Video", true) || it.equals("Episode", true) || it.equals("Podcast", true) }) {
+                return null
+            }
+            val parts = rawParts
                 .filterNot { it.equals("Song", true) || it.equals("Video", true) || it.equals("Single", true) }
             val artist = parts.getOrNull(0).orEmpty()
             val durRaw = parts.lastOrNull()?.takeIf { ':' in it } ?: fixedDurationText(renderer)
@@ -719,6 +798,7 @@ class InnerTubeClient : MusicSource {
             val nav = r.optJSONObject("navigationEndpoint")
             val watchVid = nav?.optJSONObject("watchEndpoint")?.optString("videoId")?.takeIf { it.isNotBlank() }
             if (watchVid != null) {
+                if (!isOfficialSong(extractMusicVideoType(r))) return null
                 return ShelfItem.TrackItem(Track(id = watchVid, title = title, artist = subtitle.substringBefore(" • ").trim(), artworkUrl = thumb))
             }
             val browse = nav?.optJSONObject("browseEndpoint") ?: return null

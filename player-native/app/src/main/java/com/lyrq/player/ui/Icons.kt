@@ -351,6 +351,139 @@ object AppIcons {
         }
     }
 
+    val StarOutline: ImageVector by lazy {
+        icon("StarOutline") {
+            path(stroke = SolidColor(Color.White), strokeLineWidth = 1.85f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3.6f)
+                lineTo(14.55f, 8.85f)
+                lineTo(20.3f, 9.65f)
+                lineTo(16.12f, 13.7f)
+                lineTo(17.12f, 19.4f)
+                lineTo(12f, 16.68f)
+                lineTo(6.88f, 19.4f)
+                lineTo(7.88f, 13.7f)
+                lineTo(3.7f, 9.65f)
+                lineTo(9.45f, 8.85f)
+                close()
+            }
+        }
+    }
+
+    val StarFilled: ImageVector by lazy {
+        icon("StarFilled") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 3.6f)
+                lineTo(14.55f, 8.85f)
+                lineTo(20.3f, 9.65f)
+                lineTo(16.12f, 13.7f)
+                lineTo(17.12f, 19.4f)
+                lineTo(12f, 16.68f)
+                lineTo(6.88f, 19.4f)
+                lineTo(7.88f, 13.7f)
+                lineTo(3.7f, 9.65f)
+                lineTo(9.45f, 8.85f)
+                close()
+            }
+        }
+    }
+
+    val MoreHoriz: ImageVector by lazy {
+        icon("MoreHoriz") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(5.2f, 12f); arcToRelative(1.6f, 1.6f, 0f, true, false, 3.2f, 0f); arcToRelative(1.6f, 1.6f, 0f, true, false, -3.2f, 0f)
+                moveTo(10.4f, 12f); arcToRelative(1.6f, 1.6f, 0f, true, false, 3.2f, 0f); arcToRelative(1.6f, 1.6f, 0f, true, false, -3.2f, 0f)
+                moveTo(15.6f, 12f); arcToRelative(1.6f, 1.6f, 0f, true, false, 3.2f, 0f); arcToRelative(1.6f, 1.6f, 0f, true, false, -3.2f, 0f)
+            }
+        }
+    }
+
+    val Infinity: ImageVector by lazy {
+        icon("Infinity") {
+            path(stroke = SolidColor(Color.White), strokeLineWidth = 2.0f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(7.2f, 8.2f)
+                curveTo(4.6f, 8.2f, 2.8f, 9.9f, 2.8f, 12f)
+                curveTo(2.8f, 14.1f, 4.6f, 15.8f, 7.2f, 15.8f)
+                curveTo(9.6f, 15.8f, 11.1f, 13.9f, 12f, 12f)
+                curveTo(12.9f, 10.1f, 14.4f, 8.2f, 16.8f, 8.2f)
+                curveTo(19.4f, 8.2f, 21.2f, 9.9f, 21.2f, 12f)
+                curveTo(21.2f, 14.1f, 19.4f, 15.8f, 16.8f, 15.8f)
+                curveTo(14.4f, 15.8f, 12.9f, 13.9f, 12f, 12f)
+                curveTo(11.1f, 10.1f, 9.6f, 8.2f, 7.2f, 8.2f)
+                close()
+            }
+        }
+    }
+
+    val RepeatOne: ImageVector by lazy {
+        icon("RepeatOne") {
+            path(stroke = SolidColor(Color.White), strokeLineWidth = 1.85f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(17f, 4.5f); lineTo(20f, 7.5f); lineTo(17f, 10.5f)
+                moveTo(4f, 12f); verticalLineTo(9.5f); quadTo(4f, 7.5f, 6.5f, 7.5f); lineTo(20f, 7.5f)
+                moveTo(7f, 19.5f); lineTo(4f, 16.5f); lineTo(7f, 13.5f)
+                moveTo(20f, 12f); verticalLineTo(14.5f); quadTo(20f, 16.5f, 17.5f, 16.5f); lineTo(4f, 16.5f)
+                moveTo(11.3f, 10.6f); lineTo(12.3f, 9.8f); lineTo(12.3f, 14.4f)
+            }
+        }
+    }
+
+    val LyricsBubbleOutline: ImageVector by lazy {
+        icon("LyricsBubbleOutline") {
+            path(stroke = SolidColor(Color.White), strokeLineWidth = 1.85f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(6f, 4.8f)
+                horizontalLineTo(18f)
+                quadTo(20f, 4.8f, 20f, 6.8f)
+                verticalLineTo(14.8f)
+                quadTo(20f, 16.8f, 18f, 16.8f)
+                horizontalLineTo(11.2f)
+                lineTo(7.2f, 20f)
+                verticalLineTo(16.8f)
+                horizontalLineTo(6f)
+                quadTo(4f, 16.8f, 4f, 14.8f)
+                verticalLineTo(6.8f)
+                quadTo(4f, 4.8f, 6f, 4.8f)
+                close()
+                // Minimal quote marks inside bubble
+                moveTo(9.5f, 9.4f); lineTo(9.5f, 11.4f); lineTo(8.7f, 12.6f)
+                moveTo(14.2f, 9.4f); lineTo(14.2f, 11.4f); lineTo(13.4f, 12.6f)
+            }
+        }
+    }
+
+    val LyricsBubbleFilled: ImageVector by lazy {
+        icon("LyricsBubbleFilled") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(6f, 4.5f)
+                horizontalLineTo(18f)
+                quadTo(20.2f, 4.5f, 20.2f, 6.7f)
+                verticalLineTo(14.9f)
+                quadTo(20.2f, 17.1f, 18f, 17.1f)
+                horizontalLineTo(11.3f)
+                lineTo(7f, 20.3f)
+                verticalLineTo(17.1f)
+                horizontalLineTo(6f)
+                quadTo(3.8f, 17.1f, 3.8f, 14.9f)
+                verticalLineTo(6.7f)
+                quadTo(3.8f, 4.5f, 6f, 4.5f)
+                close()
+            }
+        }
+    }
+
+    val QueueList: ImageVector by lazy {
+        icon("QueueList") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(4.2f, 6.1f); arcToRelative(1.1f, 1.1f, 0f, true, false, 2.2f, 0f); arcToRelative(1.1f, 1.1f, 0f, true, false, -2.2f, 0f)
+                moveTo(4.2f, 12f); arcToRelative(1.1f, 1.1f, 0f, true, false, 2.2f, 0f); arcToRelative(1.1f, 1.1f, 0f, true, false, -2.2f, 0f)
+                moveTo(4.2f, 17.9f); arcToRelative(1.1f, 1.1f, 0f, true, false, 2.2f, 0f); arcToRelative(1.1f, 1.1f, 0f, true, false, -2.2f, 0f)
+            }
+            path(stroke = SolidColor(Color.White), strokeLineWidth = 2.1f, strokeLineCap = StrokeCap.Round) {
+                moveTo(9f, 6.1f); lineTo(19.5f, 6.1f)
+                moveTo(9f, 12f); lineTo(19.5f, 12f)
+                moveTo(9f, 17.9f); lineTo(19.5f, 17.9f)
+            }
+        }
+    }
+
     private inline fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

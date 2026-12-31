@@ -8,6 +8,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -132,6 +134,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun LyrqPlayerApp() {
     val context = LocalContext.current
@@ -332,85 +335,108 @@ private fun LyrqPlayerApp() {
             }
         }
 
-        // Floating BitChord Live-Glass Bottom Chrome (Mini-Player Capsule + Tab Pill + Search Orb)
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = LayoutTokens.PageGutter - 4.dp)
-                .padding(bottom = navBarBottom + 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            errorMsg?.let { msg ->
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PlayerColors.Error,
+        // SharedTransitionLayout wraps MiniPlayerPill <-> NowPlayingScreen for seamless
+        // artwork expansion into static, Apple 3:4 live HLS, and Spotify 9:16 Canvas.
+        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Floating BitChord Live-Glass Bottom Chrome (Mini-Player Capsule + Tab Pill + Search Orb)
+                AnimatedVisibility(
+                    visible = !showNowPlaying,
+                    enter = fadeIn(tween(240, easing = npEase)),
+                    exit = fadeOut(tween(180, easing = npEase)),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PlayerColors.SurfaceGrouped.copy(alpha = 0.92f))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                )
-            }
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LayoutTokens.PageGutter - 4.dp)
+                            .padding(bottom = navBarBottom + 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        errorMsg?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PlayerColors.Error,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(PlayerColors.SurfaceGrouped.copy(alpha = 0.92f))
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
 
-            currentTrack?.let { track ->
-                MiniPlayerPill(
-                    track = track,
-                    backdrop = backdrop,
-                    isPlaying = isPlaying,
-                    progressProvider = { if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f },
-                    onTogglePlay = {
-                        val c = controller ?: return@MiniPlayerPill
-                        if (c.isPlaying) c.pause() else c.play()
-                    },
-                    onSkipNext = { controller?.seekToNext() },
-                    onSkipPrev = { controller?.seekToPrevious() },
-                    onExpand = { showNowPlaying = true },
-                )
-            }
+                        currentTrack?.let { track ->
+                            MiniPlayerPill(
+                                track = track,
+                                backdrop = backdrop,
+                                isPlaying = isPlaying,
+                                progressProvider = { if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f },
+                                onTogglePlay = {
+                                    val c = controller ?: return@MiniPlayerPill
+                                    if (c.isPlaying) c.pause() else c.play()
+                                },
+                                onSkipNext = { controller?.seekToNext() },
+                                onSkipPrev = { controller?.seekToPrevious() },
+                                onExpand = { showNowPlaying = true },
+                                sharedTransitionScope = this@SharedTransitionLayout,
+                                animatedVisibilityScope = this@AnimatedVisibility,
+                            )
+                        }
 
-            BitChordGlassNavRow(
-                activeTab = activeTab,
-                backdrop = backdrop,
-                onSelectTab = { tab ->
-                    detailStack.clear()
-                    activeTab = tab
-                },
-            )
-        }
+                        BitChordGlassNavRow(
+                            activeTab = activeTab,
+                            backdrop = backdrop,
+                            onSelectTab = { tab ->
+                                detailStack.clear()
+                                activeTab = tab
+                            },
+                        )
+                    }
+                }
 
-        // Full-bleed Now Playing overlay (direct reactive positionMs -> 0 ms drift, 60 fps lyrics)
-        AnimatedVisibility(
-            visible = showNowPlaying && currentTrack != null,
-            enter = slideInVertically(tween(380, easing = npEase)) { it / 2 } + fadeIn(tween(260, easing = npEase)),
-            exit = slideOutVertically(tween(320, easing = npEase)) { it / 2 } + fadeOut(tween(220, easing = npEase)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            currentTrack?.let { track ->
-                NowPlayingScreen(
-                    track = track,
-                    queueState = queueState,
-                    activeStream = activeStream,
-                    isPlaying = isPlaying,
-                    durationMs = durationMs,
-                    positionProvider = { positionMs },
-                    onTogglePlay = {
-                        val c = controller ?: return@NowPlayingScreen
-                        if (c.isPlaying) c.pause() else c.play()
-                    },
-                    onNext = { controller?.seekToNext() },
-                    onPrevious = { controller?.seekToPrevious() },
-                    onSeekCommit = { target ->
-                        controller?.seekTo(target)
-                        positionMs = target
-                    },
-                    onJumpToQueueIndex = { idx -> PlayerService.instance?.skipToQueueIndex(idx) },
-                    onToggleShuffle = { PlayerService.instance?.toggleShuffle() },
-                    onCycleRepeat = { PlayerService.instance?.cycleRepeatMode() },
-                    onOpenQueue = { showQueueSheet = true },
-                    onDismiss = { showNowPlaying = false },
-                )
+                // Full-bleed 3-mode Now Playing overlay (direct reactive positionMs -> 0 ms drift)
+                AnimatedVisibility(
+                    visible = showNowPlaying && currentTrack != null,
+                    enter = fadeIn(tween(340, easing = npEase)),
+                    exit = fadeOut(tween(260, easing = npEase)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    currentTrack?.let { track ->
+                        NowPlayingScreen(
+                            track = track,
+                            queueState = queueState,
+                            activeStream = activeStream,
+                            isPlaying = isPlaying,
+                            durationMs = durationMs,
+                            positionProvider = { positionMs },
+                            onTogglePlay = {
+                                val c = controller ?: return@NowPlayingScreen
+                                if (c.isPlaying) c.pause() else c.play()
+                            },
+                            onNext = { controller?.seekToNext() },
+                            onPrevious = { controller?.seekToPrevious() },
+                            onSeekCommit = { target ->
+                                controller?.seekTo(target)
+                                positionMs = target
+                            },
+                            onPlayTracks = { tracks, idx -> playTracks(tracks, idx, false) },
+                            onJumpToQueueIndex = { idx -> PlayerService.instance?.skipToQueueIndex(idx) },
+                            onMoveQueueItem = { from, to -> PlayerService.instance?.moveQueueItem(from, to) },
+                            onRemoveQueueItem = { idx -> PlayerService.instance?.removeQueueItem(idx) },
+                            onClearQueue = { PlayerService.instance?.clearQueue() },
+                            onToggleShuffle = { PlayerService.instance?.toggleShuffle() },
+                            onCycleRepeat = { PlayerService.instance?.cycleRepeatMode() },
+                            onSetAutoRadio = { enabled -> PlayerService.instance?.setAutoRadioEnabled(enabled) },
+                            onMoreClick = { actionTrack = it },
+                            onDismiss = { showNowPlaying = false },
+                            outerSharedScope = this@SharedTransitionLayout,
+                            outerVisibilityScope = this@AnimatedVisibility,
+                        )
+                    }
+                }
             }
         }
 

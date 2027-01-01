@@ -10,9 +10,12 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -54,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,16 +66,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -96,20 +100,21 @@ import com.lyrq.player.ui.AppIcons
 import com.lyrq.player.ui.ArtworkCache
 import com.lyrq.player.ui.ArtworkImage
 import com.lyrq.player.ui.LayoutTokens
+import com.lyrq.player.ui.pressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * 3-mode Now Playing screen (`ARTWORK` default / `LYRICS` / `QUEUE`):
  * - Opens straight into Artwork mode showing static cover, Apple 3:4 live HLS video,
  *   or Spotify 9:16 Canvas depending on song fetch.
- * - Uses Lyrq's own BackgroundLayer, LyricsView (0 ms drift direct ExoPlayer clock),
- *   and AnimatedArtworkPlayer.
- * - Copies ONLY the controls UI from the reference screenshots (no cast button,
- *   lyrics-provider switch button temporarily removed).
- * - Supports unwarped static-anchor shared-element expansion from MiniPlayerPill
- *   into static, live HLS, AND Spotify Canvas artwork.
+ * - `LYRICS` preserves Lyrq's iconic large 136.dp artwork header & untouched LyricsView.
+ * - Only `QUEUE` shrinks the artwork into the compact 48.dp header for maximum list space.
+ * - Apple Music-style pull-down & system-back exit directly from ANY mode back to MiniPlayerPill
+ *   using critically damped springs and unwarped static-anchor dissolve for live HLS / Canvas.
+ * - Zero text drop shadows behind song title or artist name in all scenarios.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -138,6 +143,7 @@ fun NowPlayingScreen(
     outerVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val bgStyle by SettingsStore.backgroundStyle.collectAsStateWithLifecycle()
     val blurIntensity by SettingsStore.blurIntensity.collectAsStateWithLifecycle()
@@ -178,7 +184,7 @@ fun NowPlayingScreen(
     var lyricsError by remember(track.stableKey) { mutableStateOf<String?>(null) }
 
     var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
-    var dragDismissY by remember { mutableFloatStateOf(0f) }
+    val dragDismissY = remember { Animatable(0f) }
 
     val currentPosMs = rememberUpdatedState(positionProvider)
     val effectivePosProvider: () -> Long = remember {
@@ -186,6 +192,8 @@ fun NowPlayingScreen(
     }
 
     val fluidEase = remember { CubicBezierEasing(0.32f, 0f, 0.22f, 1f) }
+    val artShape = remember { RoundedCornerShape(12.dp) }
+    val artCompactShape = remember { RoundedCornerShape(8.dp) }
 
     val hasPrevious = queueState.items.isNotEmpty()
     val hasNext = queueState.currentIndex < queueState.items.lastIndex ||
@@ -313,14 +321,14 @@ fun NowPlayingScreen(
         onDispose { AnimatedArtworkPreloader.release() }
     }
 
-    // Outer reveal keeps TextureView unwarped while MiniPlayerPill cover flies into Artwork hero
+    // Outer reveal keeps TextureView unwarped while artwork glides smoothly to/from MiniPlayerPill
     val outerLiveReveal = if (outerVisibilityScope != null) {
         val v by outerVisibilityScope.transition.animateFloat(
             transitionSpec = {
                 if (targetState == EnterExitState.Visible) {
-                    tween(durationMillis = 340, delayMillis = 120, easing = fluidEase)
+                    tween(durationMillis = 280, delayMillis = 140, easing = fluidEase)
                 } else {
-                    tween(durationMillis = 180, easing = fluidEase)
+                    tween(durationMillis = 140, easing = fluidEase)
                 }
             },
             label = "np_outer_live_reveal",
@@ -330,13 +338,8 @@ fun NowPlayingScreen(
         1f
     }
 
-    BackHandler {
-        if (mode != NowPlayingMode.ARTWORK) {
-            mode = NowPlayingMode.ARTWORK
-        } else {
-            onDismiss()
-        }
-    }
+    // Apple Music behavior: Back exits Now Playing straight back to the app from ANY mode.
+    BackHandler(onBack = onDismiss)
 
     val appliedAccent = if (adaptiveAccentEnabled) accentColor else null
     val artImg = remember(artworkBmp) { artworkBmp?.asImageBitmap() }
@@ -346,20 +349,68 @@ fun NowPlayingScreen(
     val reflectionState = remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(activeVideoUrl) { reflectionState.value = null }
 
-    // Subtle scrim when Canvas or Apple live runs behind the bottom dock in ARTWORK mode
     val liveScrimAlpha by animateFloatAsState(
         targetValue = if (mode == NowPlayingMode.ARTWORK && isLive && !showBgInFullScreen) 1f else 0f,
-        animationSpec = tween(420, easing = fluidEase),
+        animationSpec = tween(360, easing = fluidEase),
         label = "np_live_scrim",
     )
+
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentOnNext by rememberUpdatedState(onNext)
+    val currentOnPrevious by rememberUpdatedState(onPrevious)
+
+    // Reusable Apple Music pull-to-dismiss gesture with velocity handoff & smooth spring snapback.
+    fun Modifier.pullToDismiss(): Modifier = this.pointerInput(Unit) {
+        val tracker = VelocityTracker()
+        detectVerticalDragGestures(
+            onDragStart = { tracker.resetTracking() },
+            onVerticalDrag = { change, delta ->
+                val next = (dragDismissY.value + delta).coerceAtLeast(0f)
+                if (next > 0f || delta > 0f) {
+                    change.consume()
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    scope.launch { dragDismissY.snapTo(next) }
+                }
+            },
+            onDragEnd = {
+                val vy = tracker.calculateVelocity().y
+                if (dragDismissY.value > 150f || vy > 650f) {
+                    currentOnDismiss()
+                } else {
+                    scope.launch {
+                        dragDismissY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                        )
+                    }
+                }
+            },
+            onDragCancel = {
+                scope.launch {
+                    dragDismissY.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                    )
+                }
+            },
+        )
+    }
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = dragDismissY.coerceAtLeast(0f)
-                val progress = (dragDismissY / (size.height * 0.5f)).coerceIn(0f, 1f)
-                alpha = 1f - progress * 0.28f
+                val dy = dragDismissY.value.coerceAtLeast(0f)
+                val progress = (dy / (size.height * 0.45f)).coerceIn(0f, 1f)
+                translationY = dy
+                val sheetScale = 1f - progress * 0.055f
+                scaleX = sheetScale
+                scaleY = sheetScale
+                val cornerPx = (progress * 28.dp.toPx())
+                if (cornerPx > 0.5f) {
+                    shape = RoundedCornerShape(cornerPx)
+                    clip = true
+                }
             }
             .background(Color(0xFF07070A)),
     ) {
@@ -387,22 +438,22 @@ fun NowPlayingScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Inner SharedTransitionLayout morphing hero artwork <-> 48.dp mini header across modes
+        // Inner SharedTransitionLayout morphing hero <-> 136.dp Lyrics cover <-> 48.dp Queue cover
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = mode,
                 transitionSpec = {
-                    fadeIn(tween(340, easing = fluidEase)) togetherWith
-                        fadeOut(tween(260, easing = fluidEase))
+                    fadeIn(tween(240, easing = fluidEase)) togetherWith
+                        fadeOut(tween(180, easing = fluidEase))
                 },
                 label = "np_mode_morph",
             ) { currentMode ->
                 val innerLiveReveal by transition.animateFloat(
                     transitionSpec = {
                         if (targetState == EnterExitState.Visible) {
-                            tween(durationMillis = 320, delayMillis = 100, easing = fluidEase)
+                            tween(durationMillis = 280, delayMillis = 120, easing = fluidEase)
                         } else {
-                            tween(durationMillis = 160, easing = fluidEase)
+                            tween(durationMillis = 140, easing = fluidEase)
                         }
                     },
                     label = "np_inner_live_reveal",
@@ -410,13 +461,21 @@ fun NowPlayingScreen(
 
                 val effectiveLiveReveal = (outerLiveReveal * innerLiveReveal).coerceIn(0f, 1f)
 
+                val outerClipShape = if (currentMode == NowPlayingMode.QUEUE) artCompactShape else artShape
                 val outerArtSharedMod = if (outerSharedScope != null && outerVisibilityScope != null) {
                     with(outerSharedScope) {
                         Modifier.sharedBounds(
                             sharedContentState = rememberSharedContentState(key = "np_album_art"),
                             animatedVisibilityScope = outerVisibilityScope,
-                            boundsTransform = { _, _ -> tween(durationMillis = 420, easing = fluidEase) },
+                            boundsTransform = { _, _ ->
+                                spring(
+                                    dampingRatio = 0.88f,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                    visibilityThreshold = Rect(0.5f, 0.5f, 0.5f, 0.5f),
+                                )
+                            },
                             resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
+                            clipInOverlayDuringTransition = OverlayClip(outerClipShape),
                         )
                     }
                 } else {
@@ -427,15 +486,22 @@ fun NowPlayingScreen(
                     Modifier.sharedBounds(
                         sharedContentState = rememberSharedContentState(key = "mode_album_art"),
                         animatedVisibilityScope = this@AnimatedContent,
-                        boundsTransform = { _, _ -> tween(durationMillis = 380, easing = fluidEase) },
+                        boundsTransform = { _, _ ->
+                            spring(
+                                dampingRatio = 0.88f,
+                                stiffness = Spring.StiffnessMediumLow,
+                                visibilityThreshold = Rect(0.5f, 0.5f, 0.5f, 0.5f),
+                            )
+                        },
                         resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
+                        clipInOverlayDuringTransition = OverlayClip(outerClipShape),
                     )
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     when (currentMode) {
                         NowPlayingMode.ARTWORK -> {
-                            // Full-bleed live artwork or Canvas layer behind metadata + dock
+                            // Live HLS / Spotify Canvas layer behind metadata + dock
                             if (isLive) {
                                 Box(
                                     modifier = Modifier
@@ -455,15 +521,15 @@ fun NowPlayingScreen(
                                             },
                                             modifier = Modifier.fillMaxSize(),
                                         )
+                                        // Ultra-subtle lower edge tint only for dock legibility (no harsh band behind title/artist)
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .background(
                                                     Brush.verticalGradient(
-                                                        0.0f to Color(0x22000000),
-                                                        0.48f to Color(0x0A000000),
-                                                        0.72f to Color(0x66000000),
-                                                        1.0f to Color(0xAA000000),
+                                                        0.0f to Color.Transparent,
+                                                        0.78f to Color.Transparent,
+                                                        1.0f to Color(0x55000000),
                                                     ),
                                                 ),
                                         )
@@ -501,9 +567,9 @@ fun NowPlayingScreen(
                                                     .fillMaxSize()
                                                     .background(
                                                         Brush.verticalGradient(
-                                                            0.0f to Color(0x24000000),
-                                                            0.65f to Color(0x52000000),
-                                                            1.0f to Color(0x88000000),
+                                                            0.0f to Color.Transparent,
+                                                            0.70f to Color(0x18000000),
+                                                            1.0f to Color(0x42000000),
                                                         ),
                                                     ),
                                             )
@@ -549,7 +615,7 @@ fun NowPlayingScreen(
                                     }
                                 }
 
-                                // Unwarped static artwork anchor carrying BOTH outer & inner sharedBounds
+                                // Always-composed unwarped static anchor (eliminates 1-frame pop-in on open/switch).
                                 Box(
                                     modifier = (
                                         if (activeIsCanvas) Modifier.fillMaxSize()
@@ -559,41 +625,38 @@ fun NowPlayingScreen(
                                         .then(innerArtSharedMod)
                                         .graphicsLayer { alpha = (1f - effectiveLiveReveal).coerceIn(0f, 1f) },
                                 ) {
-                                    if (effectiveLiveReveal < 0.99f && artImg != null) {
+                                    if (artImg != null) {
                                         Image(bitmap = artImg, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     }
                                 }
                             }
 
-                            // Pull-down to dismiss & swipe left/right to skip over the hero region
                             var swipeX by remember { mutableFloatStateOf(0f) }
                             Column(modifier = Modifier.fillMaxSize()) {
+                                // Subtle Apple Music sheet grabber pill at top
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .statusBarsPadding()
+                                        .pullToDismiss()
+                                        .padding(top = 8.dp, bottom = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    SheetGrabber()
+                                }
+
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
-                                        .statusBarsPadding()
-                                        .pointerInput(Unit) {
-                                            detectVerticalDragGestures(
-                                                onVerticalDrag = { change, delta ->
-                                                    val next = (dragDismissY + delta).coerceAtLeast(0f)
-                                                    if (next > 0f) change.consume()
-                                                    dragDismissY = next
-                                                },
-                                                onDragEnd = {
-                                                    if (dragDismissY > 180f) onDismiss()
-                                                    dragDismissY = 0f
-                                                },
-                                                onDragCancel = { dragDismissY = 0f },
-                                            )
-                                        }
+                                        .pullToDismiss()
                                         .pointerInput(Unit) {
                                             detectHorizontalDragGestures(
                                                 onHorizontalDrag = { _, delta -> swipeX += delta },
                                                 onDragEnd = {
                                                     when {
-                                                        swipeX < -120f -> onNext()
-                                                        swipeX > 120f -> onPrevious()
+                                                        swipeX < -120f -> currentOnNext()
+                                                        swipeX > 120f -> currentOnPrevious()
                                                     }
                                                     swipeX = 0f
                                                 },
@@ -605,7 +668,7 @@ fun NowPlayingScreen(
                                     if (!isLive) {
                                         val scale by animateFloatAsState(
                                             targetValue = if (isPlaying) 1f else 0.90f,
-                                            animationSpec = tween(380, easing = fluidEase),
+                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
                                             label = "static_hero_scale",
                                         )
                                         val cardSize = (screenW - 52.dp).coerceAtMost(380.dp)
@@ -616,17 +679,17 @@ fun NowPlayingScreen(
                                                 .then(outerArtSharedMod)
                                                 .then(innerArtSharedMod)
                                                 .shadow(
-                                                    elevation = if (isPlaying) 24.dp else 10.dp,
-                                                    shape = RoundedCornerShape(14.dp),
+                                                    elevation = if (isPlaying) 22.dp else 10.dp,
+                                                    shape = artShape,
                                                     clip = false,
                                                 )
-                                                .clip(RoundedCornerShape(14.dp))
+                                                .clip(artShape)
                                                 .background(Color.White.copy(alpha = 0.08f)),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Crossfade(
                                                 targetState = artImg,
-                                                animationSpec = tween(420, easing = fluidEase),
+                                                animationSpec = tween(380, easing = fluidEase),
                                                 label = "hero_art_fade",
                                             ) { bmp ->
                                                 if (bmp != null) {
@@ -644,7 +707,7 @@ fun NowPlayingScreen(
                                     }
                                 }
 
-                                // Metadata row matching Photo 3: Title/Artist left + Star + ••• right
+                                // Metadata row: Title/Artist left (ZERO text shadow!) + Star + ••• right
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -653,9 +716,6 @@ fun NowPlayingScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    val textShadow = if (isLive) {
-                                        Shadow(color = Color(0x66000000), offset = Offset(0f, 1.5f), blurRadius = 10f)
-                                    } else null
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Box(modifier = Modifier.weight(1f, fill = false)) {
@@ -666,7 +726,6 @@ fun NowPlayingScreen(
                                                         fontSize = 21.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = Color.White,
-                                                        shadow = textShadow,
                                                     ),
                                                 )
                                             }
@@ -678,8 +737,7 @@ fun NowPlayingScreen(
                                                 fontFamily = InterFont,
                                                 fontSize = 17.sp,
                                                 fontWeight = FontWeight.Medium,
-                                                color = Color.White.copy(alpha = 0.70f),
-                                                shadow = textShadow,
+                                                color = Color.White.copy(alpha = 0.72f),
                                             ),
                                         )
                                     }
@@ -709,23 +767,38 @@ fun NowPlayingScreen(
                                     }
                                 }
 
-                                // Reserve bottom dock space inside Column
                                 Spacer(Modifier.navigationBarsPadding().height(216.dp))
                             }
                         }
 
                         NowPlayingMode.LYRICS -> {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                CompactTrackHeader(
-                                    track = track,
-                                    artwork = artworkBmp,
-                                    isLiked = isLiked,
-                                    artworkModifier = innerArtSharedMod,
-                                    onArtworkClick = { mode = NowPlayingMode.ARTWORK },
-                                    onToggleLike = { AppContainer.library.toggleLike(track) },
-                                    onMoreClick = { onMoreClick(track) },
-                                )
+                                // Pull-down dismiss grabber + LARGE 136.dp Lyrq artwork header (NOT shrunk!)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .statusBarsPadding()
+                                        .pullToDismiss(),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        SheetGrabber()
+                                    }
+                                    LyricsTrackHeader(
+                                        track = track,
+                                        artwork = artworkBmp,
+                                        isLiked = isLiked,
+                                        artShape = artShape,
+                                        artworkModifier = outerArtSharedMod.then(innerArtSharedMod),
+                                        onArtworkClick = { mode = NowPlayingMode.ARTWORK },
+                                        onToggleLike = { AppContainer.library.toggleLike(track) },
+                                        onMoreClick = { onMoreClick(track) },
+                                    )
+                                }
 
+                                // Untouched Lyrq LyricsView (zero edits to lyrics animations!)
                                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                     LyricsView(
                                         trackKey = track.stableKey,
@@ -757,24 +830,38 @@ fun NowPlayingScreen(
                                     )
                                 }
 
-                                // Reserve clean dock height so lyrics never collide with controls
                                 Spacer(Modifier.navigationBarsPadding().height(216.dp))
                             }
                         }
 
                         NowPlayingMode.QUEUE -> {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                CompactTrackHeader(
-                                    track = track,
-                                    artwork = artworkBmp,
-                                    isLiked = isLiked,
-                                    artworkModifier = innerArtSharedMod,
-                                    onArtworkClick = { mode = NowPlayingMode.ARTWORK },
-                                    onToggleLike = { AppContainer.library.toggleLike(track) },
-                                    onMoreClick = { onMoreClick(track) },
-                                )
+                                // Pull-down dismiss grabber + compact 48.dp header ONLY in Queue mode
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .statusBarsPadding()
+                                        .pullToDismiss(),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        SheetGrabber()
+                                    }
+                                    CompactTrackHeader(
+                                        track = track,
+                                        artwork = artworkBmp,
+                                        isLiked = isLiked,
+                                        artShape = artCompactShape,
+                                        artworkModifier = outerArtSharedMod.then(innerArtSharedMod),
+                                        onArtworkClick = { mode = NowPlayingMode.ARTWORK },
+                                        onToggleLike = { AppContainer.library.toggleLike(track) },
+                                        onMoreClick = { onMoreClick(track) },
+                                    )
+                                }
 
-                                // 3 equal wide rounded pills: Shuffle, Repeat, Infinity/Autoplay (Photo 1)
+                                // 3 equal wide rounded pills: Shuffle, Repeat, Infinity/Autoplay
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -933,18 +1020,11 @@ fun NowPlayingScreen(
             }
         }
 
-        // Shared pinned bottom controls dock across ALL 3 modes (zero flicker on mode switch!)
+        // Shared pinned bottom controls dock across ALL 3 modes (zero flicker, no shadow band behind title/artist!)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.32f to Color.Black.copy(alpha = if (mode == NowPlayingMode.ARTWORK && !isLive) 0.0f else 0.24f),
-                        1.0f to Color.Black.copy(alpha = if (mode == NowPlayingMode.ARTWORK && !isLive) 0.14f else 0.48f),
-                    ),
-                ),
+                .fillMaxWidth(),
         ) {
             PlayerControlsDock(
                 mode = mode,
@@ -974,10 +1054,25 @@ fun NowPlayingScreen(
 }
 
 @Composable
-private fun CompactTrackHeader(
+private fun SheetGrabber() {
+    Box(
+        modifier = Modifier
+            .size(width = 36.dp, height = 4.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.28f)),
+    )
+}
+
+/**
+ * Large 136.dp artwork header for `LYRICS` mode (matches Lyrq's iconic lyrics header proportions).
+ * Zero text shadow; Star + ••• pinned cleanly top-right so long titles never collide.
+ */
+@Composable
+private fun LyricsTrackHeader(
     track: Track,
     artwork: Bitmap?,
     isLiked: Boolean,
+    artShape: RoundedCornerShape,
     artworkModifier: Modifier,
     onArtworkClick: () -> Unit,
     onToggleLike: () -> Unit,
@@ -987,8 +1082,110 @@ private fun CompactTrackHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(136.dp)
+                .then(artworkModifier)
+                .clip(artShape)
+                .background(Color.White.copy(alpha = 0.10f))
+                .clickable(onClick = onArtworkClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Crossfade(targetState = artImg, animationSpec = tween(320), label = "lyrics_hdr_art") { bmp ->
+                if (bmp != null) {
+                    Image(bitmap = bmp, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Text("♪", color = Color.White.copy(alpha = 0.35f), fontSize = 32.sp)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .height(136.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // Top-right action buttons (zero collision with title/artist)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularActionButton(onClick = onToggleLike, contentDescription = if (isLiked) "Remove favorite" else "Favorite") {
+                    Icon(
+                        imageVector = if (isLiked) AppIcons.StarFilled else AppIcons.StarOutline,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                CircularActionButton(onClick = onMoreClick, contentDescription = "More options") {
+                    Icon(
+                        imageVector = AppIcons.MoreHoriz,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+
+            // Crisp title + artist (NO shadow!)
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(modifier = Modifier.weight(1f, fill = false)) {
+                        FadingMarqueeText(
+                            text = track.title,
+                            style = TextStyle(
+                                fontFamily = DisplayFont,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            ),
+                        )
+                    }
+                    if (track.explicit) ExplicitBadge()
+                }
+                FadingMarqueeText(
+                    text = track.artist,
+                    style = TextStyle(
+                        fontFamily = InterFont,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.70f),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact 48.dp header used ONLY in `QUEUE` mode so upcoming tracks get maximum vertical space.
+ */
+@Composable
+private fun CompactTrackHeader(
+    track: Track,
+    artwork: Bitmap?,
+    isLiked: Boolean,
+    artShape: RoundedCornerShape,
+    artworkModifier: Modifier,
+    onArtworkClick: () -> Unit,
+    onToggleLike: () -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    val artImg = remember(artwork) { artwork?.asImageBitmap() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -996,7 +1193,7 @@ private fun CompactTrackHeader(
             modifier = Modifier
                 .size(48.dp)
                 .then(artworkModifier)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(artShape)
                 .background(Color.White.copy(alpha = 0.10f))
                 .clickable(onClick = onArtworkClick),
             contentAlignment = Alignment.Center,
@@ -1064,6 +1261,7 @@ private fun CircularActionButton(
     Box(
         modifier = Modifier
             .size(36.dp)
+            .pressScale(interaction, 0.86f)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.16f))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
@@ -1087,6 +1285,7 @@ private fun QueuePillToggle(
     Box(
         modifier = modifier
             .height(44.dp)
+            .pressScale(interaction, 0.94f)
             .clip(CircleShape)
             .background(bgColor)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),

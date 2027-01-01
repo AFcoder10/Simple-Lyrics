@@ -525,11 +525,6 @@ fun FullScreenArtwork(
                 label = "fs_meta",
             ) { _ ->
                 val pad = if (isLive) 24.dp else 32.dp
-                val shadow = if (isLive) {
-                    Shadow(color = Color(0x66000000), offset = Offset(0f, 2f), blurRadius = 14f)
-                } else {
-                    null
-                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -544,7 +539,6 @@ fun FullScreenArtwork(
                             fontSize = if (isLive) 23.sp else 24.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.5).sp,
-                            shadow = shadow,
                         ),
                         centerWhenFits = !isLive,
                     )
@@ -556,7 +550,6 @@ fun FullScreenArtwork(
                             color = Color.White.copy(alpha = if (isLive) 0.80f else 0.75f),
                             fontSize = if (isLive) 17.sp else 16.sp,
                             fontWeight = if (isLive) FontWeight.Medium else FontWeight.Normal,
-                            shadow = shadow,
                         ),
                         centerWhenFits = !isLive,
                     )

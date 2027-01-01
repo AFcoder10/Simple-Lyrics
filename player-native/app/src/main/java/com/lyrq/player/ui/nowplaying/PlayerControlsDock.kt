@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lyrq.player.ui.pressScale
 import kotlin.math.abs
 
 enum class NowPlayingMode {
@@ -531,6 +532,7 @@ private fun ModeToggleButton(
     Box(
         modifier = Modifier
             .size(width = 44.dp, height = 38.dp)
+            .pressScale(interaction, 0.88f)
             .clip(RoundedCornerShape(10.dp))
             .background(Color.White.copy(alpha = bgAlpha))
             .clickable(interactionSource = interaction, indication = null) {

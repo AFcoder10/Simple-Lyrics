@@ -400,8 +400,8 @@ private fun LyrqPlayerApp() {
                 // Full-bleed 3-mode Now Playing overlay (direct reactive positionMs -> 0 ms drift)
                 AnimatedVisibility(
                     visible = showNowPlaying && currentTrack != null,
-                    enter = fadeIn(tween(340, easing = npEase)),
-                    exit = fadeOut(tween(260, easing = npEase)),
+                    enter = fadeIn(tween(260, easing = npEase)),
+                    exit = fadeOut(tween(240, easing = npEase)),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     currentTrack?.let { track ->

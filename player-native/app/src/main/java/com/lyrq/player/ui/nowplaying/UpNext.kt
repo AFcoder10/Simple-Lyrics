@@ -95,8 +95,8 @@ fun PortraitUpNextOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 2.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x28000000))
-                .border(0.7.dp, Color(0x18FFFFFF), RoundedCornerShape(12.dp))
+                .background(Color(0x66121216))
+                .border(0.7.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
                 .clickable { onClick(track) }
                 .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,

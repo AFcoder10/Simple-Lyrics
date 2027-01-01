@@ -808,7 +808,7 @@ fun NowPlayingScreen(
                                         errorMessage = lyricsError,
                                         controlsVisible = false,
                                         alwaysFadeBottom = true,
-                                        topFadeExtraDp = if (showUpNextOutro) 58.dp else 0.dp,
+                                        topFadeExtraDp = if (showUpNextOutro) 92.dp else 0.dp,
                                         accentColor = appliedAccent,
                                         fontSizeSp = fontSizeSp,
                                         romanizationEnabled = romanization,
@@ -955,7 +955,7 @@ fun NowPlayingScreen(
                                         } else {
                                             LazyColumn(
                                                 modifier = Modifier.fillMaxSize(),
-                                                contentPadding = PaddingValues(vertical = 4.dp),
+                                                contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
                                             ) {
                                                 items(historyTracks, key = { "hist_${it.stableKey}" }) { histTrack ->
                                                     CompactQueueRow(
@@ -992,7 +992,7 @@ fun NowPlayingScreen(
                                         } else {
                                             LazyColumn(
                                                 modifier = Modifier.fillMaxSize(),
-                                                contentPadding = PaddingValues(vertical = 4.dp),
+                                                contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
                                             ) {
                                                 itemsIndexed(upcoming, key = { offset, t -> "${upcomingStart + offset}_${t.stableKey}" }) { offset, qTrack ->
                                                     val realIdx = upcomingStart + offset

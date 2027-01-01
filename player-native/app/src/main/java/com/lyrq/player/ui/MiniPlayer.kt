@@ -124,13 +124,13 @@ fun MiniPlayerPill(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 11.dp, end = 6.dp),
+                .padding(start = 13.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Outer Box owns sharedBounds so inner ArtworkImage clip/border never mismatches during morph.
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(40.dp)
                     .then(artSharedMod),
             ) {
                 ArtworkImage(

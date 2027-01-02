@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,11 +64,12 @@ import com.lyrq.player.data.library.PlaylistEntity
 import kotlinx.coroutines.launch
 
 private enum class LibraryTab(val label: String) {
+    ROOT("Library"),
     PLAYLISTS("Playlists"),
-    LIKED("Liked"),
-    ALBUMS("Albums"),
     ARTISTS("Artists"),
-    DOWNLOADS("Downloads"),
+    ALBUMS("Albums"),
+    LIKED("Songs"),
+    DOWNLOADS("Downloaded"),
     HISTORY("History"),
 }
 
@@ -94,7 +96,7 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     val blurOn = LocalLiveBlurEnabled.current
     val listState = rememberLazyListState()
-    var activeTab by remember { mutableStateOf(LibraryTab.PLAYLISTS) }
+    var activeTab by remember { mutableStateOf(LibraryTab.ROOT) }
     var sort by remember { mutableStateOf(TrackSort.RECENT) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
@@ -137,16 +139,105 @@ fun LibraryScreen(
             contentPadding = PaddingValues(top = statusBarTop + 70.dp, bottom = bottomPadding + 24.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            item("lib_filters") {
-                FilterPillRow(
-                    labels = LibraryTab.entries.map { it.label },
-                    selectedIndex = activeTab.ordinal,
-                    onSelect = { activeTab = LibraryTab.entries[it] },
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
+            if (activeTab != LibraryTab.ROOT) {
+                item("lib_back") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { activeTab = LibraryTab.ROOT }
+                            .padding(horizontal = LayoutTokens.PageGutter, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(AppIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Library · ${activeTab.label}", style = MaterialTheme.typography.titleMedium, color = PlayerColors.TextSecondary)
+                    }
+                }
             }
 
             when (activeTab) {
+                LibraryTab.ROOT -> {
+                    item("apple_lib_menu") {
+                        val rows = listOf(
+                            Triple(LibraryTab.PLAYLISTS, "Playlists", AppIcons.QueueList),
+                            Triple(LibraryTab.ARTISTS, "Artists", AppIcons.Library),
+                            Triple(LibraryTab.ALBUMS, "Albums", AppIcons.MusicNote),
+                            Triple(LibraryTab.LIKED, "Songs", AppIcons.StarOutline),
+                            Triple(LibraryTab.DOWNLOADS, "Downloaded", AppIcons.Download),
+                            Triple(LibraryTab.HISTORY, "History", AppIcons.Clock),
+                        )
+                        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
+                            rows.forEachIndexed { idx, (tab, label, icon) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { activeTab = tab }
+                                        .padding(horizontal = LayoutTokens.PageGutter, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(16.dp))
+                                    Text(label, style = MaterialTheme.typography.titleMedium, color = PlayerColors.TextPrimary, modifier = Modifier.weight(1f))
+                                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = PlayerColors.TextMuted, modifier = Modifier.size(18.dp))
+                                }
+                                if (idx < rows.lastIndex) {
+                                    HorizontalDivider(
+                                        color = PlayerColors.Outline,
+                                        thickness = 0.5.dp,
+                                        modifier = Modifier.padding(start = LayoutTokens.PageGutter + 38.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val recentAdded = (likedTracks + history).distinctBy { it.stableKey }.take(6)
+                    if (recentAdded.isNotEmpty()) {
+                        item("recently_added_hdr") {
+                            SectionHeader("Recently Added", modifier = Modifier.padding(bottom = 10.dp))
+                        }
+                        item("recently_added_grid") {
+                            Column(
+                                modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                recentAdded.chunked(2).forEach { pair ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        pair.forEach { tr ->
+                                            val artShape = RoundedCornerShape(12.dp)
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clickable {
+                                                        val i = recentAdded.indexOfFirst { it.stableKey == tr.stableKey }.coerceAtLeast(0)
+                                                        onPlayTracks(recentAdded, i, false)
+                                                    },
+                                            ) {
+                                                ArtworkImage(
+                                                    url = tr.artworkUrl,
+                                                    contentDescription = tr.title,
+                                                    shape = artShape,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(1f)
+                                                        .thumbnailBorder(artShape),
+                                                )
+                                                Spacer(Modifier.height(7.dp))
+                                                Text(tr.title, style = MaterialTheme.typography.titleSmall, color = PlayerColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(tr.artist, style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 LibraryTab.PLAYLISTS -> {
                     item("liked_row") {
                         Row(

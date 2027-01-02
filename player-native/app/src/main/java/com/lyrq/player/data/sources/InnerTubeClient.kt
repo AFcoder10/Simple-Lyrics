@@ -634,10 +634,40 @@ class InnerTubeClient : MusicSource {
                 if (!isOfficialSong(extractMusicVideoType(r))) continue
                 val vid = r.optString("videoId").takeIf { it.isNotBlank() } ?: continue
                 val title = runsText(r.optJSONObject("title")).ifBlank { continue }
-                val artist = runsText(r.optJSONObject("longBylineText")).substringBefore(" • ").trim()
+                val bylineObj = r.optJSONObject("longBylineText")
+                val bylineParts = runsText(bylineObj).split(" • ").map { it.trim() }.filter { it.isNotEmpty() }
+                val artist = bylineParts.getOrNull(0).orEmpty()
+                val album = bylineParts.getOrNull(1)?.takeUnless { it.length == 4 && it.all(Char::isDigit) }.orEmpty()
+                var artistId: String? = null
+                var albumId: String? = null
+                val runs = bylineObj?.optJSONArray("runs")
+                if (runs != null) {
+                    for (j in 0 until runs.length()) {
+                        val browse = runs.optJSONObject(j)
+                            ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint") ?: continue
+                        val bid = browse.optString("browseId").takeIf { it.isNotBlank() } ?: continue
+                        val pt = browse.optJSONObject("browseEndpointContextSupportedConfigs")
+                            ?.optJSONObject("browseEndpointContextMusicConfig")?.optString("pageType").orEmpty()
+                        if (artistId == null && (pt.contains("ARTIST") || bid.startsWith("UC"))) artistId = bid
+                        if (albumId == null && (pt.contains("ALBUM") || bid.startsWith("MPREb_"))) albumId = bid
+                    }
+                }
+                val explicit = r.optJSONArray("badges")?.toString()?.contains("EXPLICIT") == true
                 val dur = parseDurationMs(runsText(r.optJSONObject("lengthText")))
                 val thumb = bestThumbnail(r)
-                out.add(Track(id = vid, title = title, artist = artist, durationMs = dur, artworkUrl = thumb))
+                out.add(
+                    Track(
+                        id = vid,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        albumId = albumId,
+                        artistId = artistId,
+                        durationMs = dur,
+                        artworkUrl = thumb,
+                        explicit = explicit,
+                    ),
+                )
             }
             return out
         }
@@ -648,12 +678,23 @@ class InnerTubeClient : MusicSource {
                 ?.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")
             val vid = nav?.optString("videoId")?.takeIf { it.isNotBlank() } ?: return null
             val title = runsText(card.optJSONObject("title")).ifBlank { return null }
-            val subtitle = runsText(card.optJSONObject("subtitle"))
-            val parts = subtitle.split(" • ").map { it.trim() }.filter { it.isNotEmpty() }
+            val subtitleObj = card.optJSONObject("subtitle")
+            val parts = runsText(subtitleObj).split(" • ").map { it.trim() }.filter { it.isNotEmpty() }
             if (parts.any { it.equals("Video", true) || it.equals("Episode", true) }) return null
-            val artist = parts.firstOrNull { !it.equals("Song", true) && !it.equals("Video", true) }.orEmpty()
-            val dur = parts.lastOrNull()?.let(::parseDurationMs) ?: 0L
-            return Track(id = vid, title = title, artist = artist, durationMs = dur, artworkUrl = bestThumbnail(card.optJSONObject("thumbnail")))
+            val clean = parts.filterNot { it.equals("Song", true) || it.equals("Single", true) }
+            val artist = clean.getOrNull(0).orEmpty()
+            val album = clean.getOrNull(1)?.takeUnless { ':' in it || (it.length == 4 && it.all(Char::isDigit)) }.orEmpty()
+            val dur = parts.lastOrNull()?.takeIf { ':' in it }?.let(::parseDurationMs) ?: 0L
+            val explicit = card.optJSONArray("subtitleBadges")?.toString()?.contains("EXPLICIT") == true
+            return Track(
+                id = vid,
+                title = title,
+                artist = artist,
+                album = album,
+                durationMs = dur,
+                artworkUrl = bestThumbnail(card.optJSONObject("thumbnail")),
+                explicit = explicit,
+            )
         }
 
         private fun parseArtistDetail(artistId: String, jsonText: String): Artist? {
@@ -799,7 +840,12 @@ class InnerTubeClient : MusicSource {
             val watchVid = nav?.optJSONObject("watchEndpoint")?.optString("videoId")?.takeIf { it.isNotBlank() }
             if (watchVid != null) {
                 if (!isOfficialSong(extractMusicVideoType(r))) return null
-                return ShelfItem.TrackItem(Track(id = watchVid, title = title, artist = subtitle.substringBefore(" • ").trim(), artworkUrl = thumb))
+                val parts = subtitle.split(" • ").map { it.trim() }.filter { it.isNotEmpty() }
+                    .filterNot { it.equals("Song", true) || it.equals("Single", true) }
+                val artist = parts.getOrNull(0).orEmpty()
+                val album = parts.getOrNull(1)?.takeUnless { ':' in it || (it.length == 4 && it.all(Char::isDigit)) }.orEmpty()
+                val explicit = r.optJSONArray("subtitleBadges")?.toString()?.contains("EXPLICIT") == true
+                return ShelfItem.TrackItem(Track(id = watchVid, title = title, artist = artist, album = album, artworkUrl = thumb, explicit = explicit))
             }
             val browse = nav?.optJSONObject("browseEndpoint") ?: return null
             val id = browse.optString("browseId").takeIf { it.isNotBlank() } ?: return null
@@ -839,6 +885,12 @@ class InnerTubeClient : MusicSource {
             }.trim()
         }
 
+        internal fun upgradeYtThumb(url: String?): String? {
+            if (url.isNullOrBlank()) return url
+            if (!url.contains("googleusercontent.com") && !url.contains("ggpht.com")) return url
+            return Regex("""=w\d+-h\d+""").replace(url, "=w600-h600")
+        }
+
         private fun bestThumbnail(container: JSONObject?): String? {
             if (container == null) return null
             val arr = container.optJSONObject("musicThumbnailRenderer")
@@ -859,7 +911,7 @@ class InnerTubeClient : MusicSource {
                     bestUrl = u
                 }
             }
-            return bestUrl
+            return upgradeYtThumb(bestUrl)
         }
     }
 }

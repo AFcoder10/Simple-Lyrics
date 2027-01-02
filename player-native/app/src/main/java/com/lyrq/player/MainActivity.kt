@@ -11,11 +11,16 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -250,9 +255,33 @@ private fun LyrqPlayerApp() {
     }
 
     val npEase = remember { CubicBezierEasing(0.32f, 0f, 0.22f, 1f) }
+    val deckScale by animateFloatAsState(
+        targetValue = if (showNowPlaying && currentTrack != null) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+        label = "deck_scale",
+    )
+    val deckCorner by animateDpAsState(
+        targetValue = if (showNowPlaying && currentTrack != null) 24.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow),
+        label = "deck_corner",
+    )
 
     Box(modifier = Modifier.fillMaxSize().background(PlayerColors.Bg)) {
-        // Main Active Content (marked as Haze source so bottom nav, search orb, and mini-player blur live!)
+        // Deck-of-cards background wrapper (gently scales back 1.0 -> 0.94 when Now Playing opens!)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = deckScale
+                    scaleY = deckScale
+                    val c = deckCorner.toPx()
+                    if (c > 0.5f) {
+                        shape = RoundedCornerShape(c)
+                        clip = true
+                    }
+                },
+        ) {
+        // Main Active Content (marked as backdrop source so bottom nav, headers, and mini-player blur live!)
         val topDetail = detailStack.lastOrNull()
         if (topDetail != null) {
             Box(
@@ -334,6 +363,7 @@ private fun LyrqPlayerApp() {
                 )
             }
         }
+        } // end deck-of-cards background wrapper
 
         // SharedTransitionLayout wraps MiniPlayerPill <-> NowPlayingScreen for seamless
         // artwork expansion into static, Apple 3:4 live HLS, and Spotify 9:16 Canvas.
@@ -386,7 +416,7 @@ private fun LyrqPlayerApp() {
                             )
                         }
 
-                        BitChordGlassNavRow(
+                        AppleGlassNavPill(
                             activeTab = activeTab,
                             backdrop = backdrop,
                             onSelectTab = { tab ->
@@ -513,79 +543,52 @@ private fun LyrqPlayerApp() {
 }
 
 /**
- * BitChord's signature bottom chrome: wide live-blurred glass tab pill (Home + Library)
- * paired with a standalone circular Search glass orb on the right.
+ * Unified single Apple Music floating live-glass bottom navigation pill (`am_home.png`).
+ * Holds Home, Library, and Search together inside one capsule with crisp monochrome highlight.
  */
 @Composable
-private fun BitChordGlassNavRow(
+private fun AppleGlassNavPill(
     activeTab: MainTab,
     backdrop: AppBackdrop,
     onSelectTab: (MainTab) -> Unit,
 ) {
     val blurOn = LocalLiveBlurEnabled.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .liveGlassPill(backdrop, CircleShape, blurEnabled = blurOn, tintAlpha = 0.44f, blurRadiusDp = 24f)
+            .padding(5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Wide Tab Pill: Home + Library
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(60.dp)
-                .liveGlassPill(backdrop, CircleShape, blurEnabled = blurOn, tintAlpha = 0.42f, blurRadiusDp = 22f)
-                .padding(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf(MainTab.HOME, MainTab.LIBRARY).forEach { tab ->
-                val selected = tab == activeTab
-                val interaction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .pressScale(interaction, 0.96f)
-                        .clip(CircleShape)
-                        .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-                        .clickable(interactionSource = interaction, indication = null) { onSelectTab(tab) },
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = if (selected) tab.activeIcon else tab.icon,
-                        contentDescription = tab.label,
-                        tint = if (selected) Color.White else PlayerColors.TextSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) Color.White else PlayerColors.TextSecondary,
-                        maxLines = 1,
-                    )
-                }
+        MainTab.entries.forEach { tab ->
+            val selected = tab == activeTab
+            val interaction = remember { MutableInteractionSource() }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .pressScale(interaction, 0.94f)
+                    .clip(CircleShape)
+                    .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickable(interactionSource = interaction, indication = null) { onSelectTab(tab) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = if (selected) tab.activeIcon else tab.icon,
+                    contentDescription = tab.label,
+                    tint = if (selected) Color.White else PlayerColors.TextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = tab.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) Color.White else PlayerColors.TextSecondary,
+                    maxLines = 1,
+                )
             }
-        }
-
-        // Standalone Search Live-Blurred Glass Orb
-        val searchSelected = activeTab == MainTab.SEARCH
-        val searchInteraction = remember { MutableInteractionSource() }
-        Box(
-            modifier = Modifier
-                .size(60.dp)
-                .pressScale(searchInteraction, 0.92f)
-                .liveGlassPill(backdrop, CircleShape, blurEnabled = blurOn, tintAlpha = 0.42f, blurRadiusDp = 22f)
-                .background(if (searchSelected) Color.White else Color.Transparent)
-                .clickable(interactionSource = searchInteraction, indication = null) { onSelectTab(MainTab.SEARCH) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = AppIcons.Search,
-                contentDescription = "Search",
-                tint = if (searchSelected) Color.Black else Color.White,
-                modifier = Modifier.size(22.dp),
-            )
         }
     }
 }

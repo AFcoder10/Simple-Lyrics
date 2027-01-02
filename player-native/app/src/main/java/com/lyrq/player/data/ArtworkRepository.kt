@@ -39,11 +39,22 @@ object ArtworkRepository {
             size > MAX_MEMORY_ENTRIES
     }
 
+    private val compilationRegex = Regex(
+        """\b(hits|best of|greatest hits|now that's what i call|summer vibes|top \d+|workout|party mix|various artists|playlist|compilation|throwback|essential)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun isLikelyCompilation(album: String?): Boolean {
+        if (album.isNullOrBlank()) return false
+        return compilationRegex.containsMatchIn(album)
+    }
+
     /** Returns RAM/disk cached artwork immediately without touching the network. */
     suspend fun getCachedInstant(
         context: Context,
         songName: String,
         artistName: String,
+        expectedAlbum: String? = null,
     ): ArtworkResult? {
         var effectiveSong = songName.trim()
         var effectiveArtist = artistName.trim()
@@ -63,6 +74,9 @@ object ArtworkRepository {
         val diskKey = CacheManager.makeKey(effectiveSong, effectiveArtist)
         val cachedDisk = CacheManager.readArtwork(context, diskKey) ?: return null
         if (cachedDisk.largeBytes == null && cachedDisk.smallBytes == null) return null
+        val badCachedComp = isLikelyCompilation(cachedDisk.matchedAlbum) &&
+            (expectedAlbum.isNullOrBlank() || !normalize(cachedDisk.matchedAlbum.orEmpty()).contains(normalize(expectedAlbum)))
+        if (badCachedComp) return null
         return ArtworkResult(
             largeBytes = cachedDisk.largeBytes,
             smallBytes = cachedDisk.smallBytes,
@@ -83,6 +97,7 @@ object ArtworkRepository {
         durationMs: Long? = null,
         isrc: String? = null,
         explicit: Boolean? = null,
+        skipStaticIfUnverified: Boolean = false,
         onAnimatedArtworkResolved: ((tallUrl: String, squareUrl: String) -> Unit)? = null,
         onCanvasResolved: ((canvasUrl: String, canvasType: String) -> Unit)? = null,
     ): ArtworkResult? {
@@ -104,10 +119,35 @@ object ArtworkRepository {
         val cachedDisk = CacheManager.readArtwork(context, diskKey)
 
         val validDur = durationMs?.takeIf { it in 1_000L..36_000_000L }?.toInt()
-        val hintAlbum = albumName?.trim()?.ifEmpty { null } ?: cachedDisk?.matchedAlbum
+        val hintAlbum = albumName?.trim()?.ifEmpty { null }
+            ?: cachedDisk?.matchedAlbum?.takeUnless { isLikelyCompilation(it) }
         val hintIsrc = isrc?.trim()?.ifEmpty { null } ?: cachedDisk?.isrc
         val hintDuration = validDur ?: cachedDisk?.durationMs
         val source = SettingsStore.motionArtworkSource.value
+
+        // If the track already has an official YT Music cover and no album hint yet,
+        // skip overwriting static art while still resolving Apple live / Spotify Canvas.
+        if (skipStaticIfUnverified && hintAlbum.isNullOrBlank()) {
+            scheduleMissingMotion(
+                context = context,
+                source = source,
+                songName = effectiveSong,
+                artistName = effectiveArtist,
+                albumName = null,
+                durationMs = hintDuration,
+                isrc = hintIsrc,
+                explicit = explicit,
+                diskKey = diskKey,
+                memKey = memKey,
+                currentTall = cachedDisk?.tallMasterUrl,
+                currentSquare = cachedDisk?.squareMasterUrl,
+                currentCanvas = cachedDisk?.canvasUrl,
+                canvasCheckedAt = cachedDisk?.canvasCheckedAt,
+                onAnimatedArtworkResolved = onAnimatedArtworkResolved,
+                onCanvasResolved = onCanvasResolved,
+            )
+            return null
+        }
 
         val cachedMem = synchronized(memoryCache) { memoryCache[memKey] }
         if (cachedMem != null) {
@@ -133,35 +173,39 @@ object ArtworkRepository {
         }
 
         if (cachedDisk != null && (cachedDisk.largeBytes != null || cachedDisk.smallBytes != null)) {
-            val result = ArtworkResult(
-                largeBytes = cachedDisk.largeBytes,
-                smallBytes = cachedDisk.smallBytes,
-                tallMasterUrl = cachedDisk.tallMasterUrl,
-                squareMasterUrl = cachedDisk.squareMasterUrl,
-                canvasUrl = cachedDisk.canvasUrl,
-                canvasType = cachedDisk.canvasType,
-            )
-            synchronized(memoryCache) { memoryCache[memKey] = result }
+            val badCachedComp = isLikelyCompilation(cachedDisk.matchedAlbum) &&
+                (hintAlbum.isNullOrBlank() || !normalize(cachedDisk.matchedAlbum.orEmpty()).contains(normalize(hintAlbum)))
+            if (!badCachedComp) {
+                val result = ArtworkResult(
+                    largeBytes = cachedDisk.largeBytes,
+                    smallBytes = cachedDisk.smallBytes,
+                    tallMasterUrl = cachedDisk.tallMasterUrl,
+                    squareMasterUrl = cachedDisk.squareMasterUrl,
+                    canvasUrl = cachedDisk.canvasUrl,
+                    canvasType = cachedDisk.canvasType,
+                )
+                synchronized(memoryCache) { memoryCache[memKey] = result }
 
-            scheduleMissingMotion(
-                context = context,
-                source = source,
-                songName = effectiveSong,
-                artistName = effectiveArtist,
-                albumName = hintAlbum,
-                durationMs = hintDuration,
-                isrc = hintIsrc,
-                explicit = explicit,
-                diskKey = diskKey,
-                memKey = memKey,
-                currentTall = cachedDisk.tallMasterUrl,
-                currentSquare = cachedDisk.squareMasterUrl,
-                currentCanvas = cachedDisk.canvasUrl,
-                canvasCheckedAt = cachedDisk.canvasCheckedAt,
-                onAnimatedArtworkResolved = onAnimatedArtworkResolved,
-                onCanvasResolved = onCanvasResolved,
-            )
-            return result
+                scheduleMissingMotion(
+                    context = context,
+                    source = source,
+                    songName = effectiveSong,
+                    artistName = effectiveArtist,
+                    albumName = hintAlbum,
+                    durationMs = hintDuration,
+                    isrc = hintIsrc,
+                    explicit = explicit,
+                    diskKey = diskKey,
+                    memKey = memKey,
+                    currentTall = cachedDisk.tallMasterUrl,
+                    currentSquare = cachedDisk.squareMasterUrl,
+                    currentCanvas = cachedDisk.canvasUrl,
+                    canvasCheckedAt = cachedDisk.canvasCheckedAt,
+                    onAnimatedArtworkResolved = onAnimatedArtworkResolved,
+                    onCanvasResolved = onCanvasResolved,
+                )
+                return result
+            }
         }
 
         var staticUrl = cachedDisk?.staticArtworkUrl
@@ -180,12 +224,19 @@ object ArtworkRepository {
                 explicit,
             )
             if (staticJson != null) {
+                val returnedAlbum = staticJson.optNonEmpty("matched_album")
+                if (skipStaticIfUnverified && isLikelyCompilation(returnedAlbum) &&
+                    (hintAlbum.isNullOrBlank() || !normalize(returnedAlbum.orEmpty()).contains(normalize(hintAlbum)))
+                ) {
+                    // Reject compilation artwork; keep caller's real YT Music cover.
+                    return null
+                }
                 staticUrl = staticJson.optNonEmpty("static_artwork_url")
                     ?: staticJson.optNonEmpty("artwork_url")
                 val sizes = staticJson.optJSONObject("static_artworks")?.optJSONObject("sizes")
                 preferredUrl = staticJson.optNonEmpty("custom_size_url")
                     ?: sizes?.optNonEmpty("600x600")
-                matchedAlbum = matchedAlbum ?: staticJson.optNonEmpty("matched_album")
+                matchedAlbum = matchedAlbum ?: returnedAlbum
                 matchedIsrc = matchedIsrc ?: staticJson.optNonEmpty("isrc")
                 if (resolvedDuration == null && staticJson.has("duration_ms")) {
                     resolvedDuration = staticJson.optInt("duration_ms").takeIf { it in 1_000..36_000_000 }

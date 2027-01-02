@@ -359,6 +359,11 @@ object CacheManager {
         }
     }
 
+    suspend fun clearArtworkOnly(context: Context) = withContext(Dispatchers.IO) {
+        val base = context.applicationContext.filesDir
+        File(base, ARTWORK_DIR).deleteRecursively()
+    }
+
     suspend fun clearAll(context: Context) = withContext(Dispatchers.IO) {
         val base = context.applicationContext.filesDir
         File(base, LYRICS_DIR).deleteRecursively()

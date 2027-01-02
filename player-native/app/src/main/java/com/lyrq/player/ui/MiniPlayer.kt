@@ -6,9 +6,11 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,26 +31,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lyrq.player.core.Track
 
 /**
- * BitChord-inspired floating live-blurred glass Mini-Player capsule.
- * - Artwork is dead-centered vertically inside the 62.dp capsule and cleared from the left arc.
- * - Progress hairline overlays cleanly in draw-phase (zero recomposition, zero vertical shift).
- * - Swipe left/right to skip next/previous; tap to fluidly expand artwork into Now Playing.
+ * Exact Apple Music floating live-blurred glass Mini-Player pill (`am_home.png`):
+ * - 58.dp tall CircleShape pill, 42.dp cover (8.dp radius), Title + E badge + Artist,
+ *   Play/Pause + double-triangle Next (no vertical bar), NO progress hairline.
+ * - Swipe left/right to skip; tap to launch fluid spring artwork expansion into Now Playing.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -70,9 +75,8 @@ fun MiniPlayerPill(
     val playInteraction = remember { MutableInteractionSource() }
     val nextInteraction = remember { MutableInteractionSource() }
     val capsuleShape = CircleShape
-    val artShape = RoundedCornerShape(10.dp)
+    val artShape = RoundedCornerShape(8.dp)
     var dragTotal by remember { mutableFloatStateOf(0f) }
-    val currentProgress = rememberUpdatedState(progressProvider)
 
     val artSharedMod = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
@@ -97,14 +101,14 @@ fun MiniPlayerPill(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(62.dp)
+            .height(58.dp)
             .pressScale(interaction, 0.975f)
             .liveGlassPill(
                 backdrop = backdrop,
                 shape = capsuleShape,
                 blurEnabled = blurOn,
                 tintAlpha = 0.44f,
-                blurRadiusDp = 22f,
+                blurRadiusDp = 24f,
             )
             .pointerInput(track.stableKey) {
                 detectHorizontalDragGestures(
@@ -124,10 +128,9 @@ fun MiniPlayerPill(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 13.dp, end = 6.dp),
+                .padding(start = 14.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Outer Box owns sharedBounds so inner ArtworkImage clip/border never mismatches during morph.
             Box(
                 modifier = Modifier
                     .size(40.dp)
@@ -144,13 +147,29 @@ fun MiniPlayerPill(
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = PlayerColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = PlayerColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (track.explicit) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color.White.copy(alpha = 0.48f))
+                                .padding(horizontal = 3.5.dp, vertical = 0.5.dp),
+                        ) {
+                            Text("E", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                        }
+                    }
+                }
                 Text(
                     text = track.artist,
                     style = MaterialTheme.typography.bodySmall,
@@ -163,7 +182,7 @@ fun MiniPlayerPill(
                 onClick = onTogglePlay,
                 interactionSource = playInteraction,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .pressScale(playInteraction, 0.86f),
             ) {
                 Icon(
@@ -177,41 +196,31 @@ fun MiniPlayerPill(
                 onClick = onSkipNext,
                 interactionSource = nextInteraction,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .pressScale(nextInteraction, 0.86f),
             ) {
-                Icon(
-                    imageVector = AppIcons.SkipNext,
-                    contentDescription = "Next",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-
-        // Whisper-thin progress hairline drawn strictly in draw phase at bottom without shifting content.
-        Canvas(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(start = 65.dp, end = 24.dp, bottom = 3.dp)
-                .height(2.dp),
-        ) {
-            val r = CornerRadius(size.height * 0.5f, size.height * 0.5f)
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.14f),
-                topLeft = Offset.Zero,
-                size = size,
-                cornerRadius = r,
-            )
-            val p = currentProgress.value().coerceIn(0f, 1f)
-            if (p > 0.002f) {
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.90f),
-                    topLeft = Offset.Zero,
-                    size = Size(size.width * p, size.height),
-                    cornerRadius = r,
-                )
+                // Double-triangle fast-forward matching Apple Music's mini-player (no vertical bar)
+                Canvas(modifier = Modifier.size(21.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val stroke = Stroke(width = w * 0.085f, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                    val p1 = Path().apply {
+                        moveTo(w * 0.10f, h * 0.24f)
+                        lineTo(w * 0.49f, h * 0.50f)
+                        lineTo(w * 0.10f, h * 0.76f)
+                        close()
+                    }
+                    val p2 = Path().apply {
+                        moveTo(w * 0.51f, h * 0.24f)
+                        lineTo(w * 0.90f, h * 0.50f)
+                        lineTo(w * 0.51f, h * 0.76f)
+                        close()
+                    }
+                    drawPath(p1, Color.White)
+                    drawPath(p1, Color.White, style = stroke)
+                    drawPath(p2, Color.White)
+                    drawPath(p2, Color.White, style = stroke)
+                }
             }
         }
     }

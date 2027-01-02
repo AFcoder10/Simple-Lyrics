@@ -212,4 +212,59 @@ class InnerTubeParserTest {
         assertEquals(1, result.tracks.size)
         assertEquals("atv_song", result.tracks[0].id)
     }
+
+    @Test
+    fun parseRadioTracks_extractsAlbumAndExplicitAndUpgradesThumb() {
+        val json = """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [{
+                        "tabRenderer": {
+                          "content": {
+                            "musicQueueRenderer": {
+                              "content": {
+                                "playlistPanelRenderer": {
+                                  "contents": [{
+                                    "playlistPanelVideoRenderer": {
+                                      "videoId": "uzi_20min",
+                                      "title": {"runs": [{"text": "20 Min"}]},
+                                      "longBylineText": {
+                                        "runs": [
+                                          {"text": "Lil Uzi Vert", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartist1", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}},
+                                          {"text": " • "},
+                                          {"text": "Luv Is Rage 2 (Deluxe)", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_lir2", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}},
+                                          {"text": " • "},
+                                          {"text": "2017"}
+                                        ]
+                                      },
+                                      "lengthText": {"runs": [{"text": "3:40"}]},
+                                      "badges": [{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}],
+                                      "thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj", "width": 120}]}
+                                    }
+                                  }]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val tracks = InnerTubeClient.parseRadioTracks(json)
+        assertEquals(1, tracks.size)
+        val t = tracks[0]
+        assertEquals("Lil Uzi Vert", t.artist)
+        assertEquals("UCartist1", t.artistId)
+        assertEquals("Luv Is Rage 2 (Deluxe)", t.album)
+        assertEquals("MPREb_lir2", t.albumId)
+        assertEquals(true, t.explicit)
+        assertEquals("https://lh3.googleusercontent.com/abc=w600-h600-l90-rj", t.artworkUrl)
+    }
 }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -43,8 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -215,13 +218,49 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    item("empty_hint") {
-                        Text(
-                            "Search songs, albums, artists, or playlists.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = PlayerColors.TextSecondary,
-                            modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter, vertical = 28.dp),
-                        )
+                    // 2-column Apple Music browse category tiles (`am_search.png` layout, refined dark tonal palette)
+                    val categories = listOf(
+                        "Pop" to listOf(Color(0xFF3E2A3A), Color(0xFF1F1620)),
+                        "Hip-Hop" to listOf(Color(0xFF28323D), Color(0xFF151920)),
+                        "Bollywood" to listOf(Color(0xFF3D2F27), Color(0xFF1E1713)),
+                        "R&B" to listOf(Color(0xFF2F263A), Color(0xFF18141F)),
+                        "Workout" to listOf(Color(0xFF263832), Color(0xFF141E1A)),
+                        "Chill" to listOf(Color(0xFF27313B), Color(0xFF15191F)),
+                        "Rock" to listOf(Color(0xFF3A2929), Color(0xFF1D1414)),
+                        "Electronic" to listOf(Color(0xFF2B3538), Color(0xFF151A1D)),
+                    )
+                    item("browse_cats") {
+                        Column(
+                            modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            categories.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    pair.forEach { (label, grad) ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(104.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Brush.linearGradient(grad))
+                                                .border(0.5.dp, PlayerColors.Hairline, RoundedCornerShape(14.dp))
+                                                .clickable { query = label },
+                                            contentAlignment = Alignment.BottomStart,
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp),
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             } else {
@@ -341,7 +380,7 @@ fun SearchScreen(
                 Spacer(Modifier.width(10.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     if (query.isEmpty()) {
-                        Text("Artists, songs, albums, playlists", style = MaterialTheme.typography.bodyLarge, color = PlayerColors.TextMuted)
+                        Text("Artists, Songs, Albums and more", style = MaterialTheme.typography.bodyLarge, color = PlayerColors.TextMuted)
                     }
                     BasicTextField(
                         value = query,

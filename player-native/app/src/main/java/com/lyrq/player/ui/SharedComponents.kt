@@ -414,11 +414,11 @@ fun TrackActionSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = PlayerColors.SurfaceGrouped,
+        containerColor = Color(0xF218181B),
         contentColor = PlayerColors.TextPrimary,
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 26.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -429,46 +429,68 @@ fun TrackActionSheet(
                     url = track.artworkUrl,
                     contentDescription = track.title,
                     shape = artShape,
-                    modifier = Modifier.size(52.dp).thumbnailBorder(artShape),
+                    modifier = Modifier.size(60.dp).thumbnailBorder(artShape),
                 )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            track.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (track.explicit) {
+                            Text(
+                                text = "E",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.Black,
+                                modifier = Modifier
+                                    .background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                     Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = PlayerColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (track.album.isNotBlank()) {
+                        Text(track.album, style = MaterialTheme.typography.bodySmall, color = PlayerColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
-            HorizontalDivider(color = PlayerColors.Outline, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
-            SheetActionRow("Play now", AppIcons.Play) { onPlayNow(); onDismiss() }
-            if (onToggleLike != null) {
-                SheetActionRow(
-                    if (isLiked) "Remove from Liked" else "Like song",
-                    if (isLiked) AppIcons.HeartFilled else AppIcons.HeartOutline,
-                ) { onToggleLike(); onDismiss() }
-            }
-            if (onAddToPlaylist != null) {
-                SheetActionRow("Add to playlist", AppIcons.Plus) { onDismiss(); onAddToPlaylist() }
-            }
+            HorizontalDivider(color = PlayerColors.Outline, thickness = 0.5.dp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
             if (onDownloadToggle != null) {
                 SheetActionRow(
                     when {
-                        isDownloaded -> "Delete download"
+                        isDownloaded -> "Remove Download"
                         isDownloading -> "Downloading…"
-                        else -> "Download offline"
+                        else -> "Download Offline"
                     },
                     if (isDownloaded) AppIcons.Check else AppIcons.Download,
                 ) { if (!isDownloading) onDownloadToggle(); onDismiss() }
             }
-            SheetActionRow("Play next", AppIcons.Queue) { onPlayNext(); onDismiss() }
-            SheetActionRow("Add to queue", AppIcons.Queue) { onAddToQueue(); onDismiss() }
-            SheetActionRow("Start radio", AppIcons.Shuffle) { onStartRadio(); onDismiss() }
+            if (onToggleLike != null) {
+                SheetActionRow(
+                    if (isLiked) "Remove Favourite" else "Favourite",
+                    if (isLiked) AppIcons.StarFilled else AppIcons.StarOutline,
+                ) { onToggleLike(); onDismiss() }
+            }
+            if (onAddToPlaylist != null) {
+                SheetActionRow("Add to a Playlist…", AppIcons.Plus) { onDismiss(); onAddToPlaylist() }
+            }
+            SheetActionRow("Play Now", AppIcons.Play) { onPlayNow(); onDismiss() }
+            SheetActionRow("Play Next", AppIcons.Queue) { onPlayNext(); onDismiss() }
+            SheetActionRow("Add to Queue", AppIcons.Queue) { onAddToQueue(); onDismiss() }
+            SheetActionRow("Create Station", AppIcons.Shuffle) { onStartRadio(); onDismiss() }
             track.albumId?.takeIf { it.isNotBlank() }?.let { albumId ->
                 if (onGoToAlbum != null) {
-                    SheetActionRow("Go to album", AppIcons.MusicNote) { onGoToAlbum(albumId); onDismiss() }
+                    SheetActionRow("Go to Album", AppIcons.MusicNote) { onGoToAlbum(albumId); onDismiss() }
                 }
             }
             track.artistId?.takeIf { it.isNotBlank() }?.let { artistId ->
                 if (onGoToArtist != null) {
-                    SheetActionRow("Go to artist", AppIcons.Library) { onGoToArtist(artistId); onDismiss() }
+                    SheetActionRow("Go to Artist", AppIcons.Library) { onGoToArtist(artistId); onDismiss() }
                 }
             }
         }

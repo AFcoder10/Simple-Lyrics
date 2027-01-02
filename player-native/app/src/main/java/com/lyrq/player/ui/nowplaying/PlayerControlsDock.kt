@@ -183,9 +183,9 @@ private fun DockScrubber(
     val thicknessDp = remember { Animatable(6f) }
     LaunchedEffect(isDragging) {
         thicknessDp.animateTo(
-            targetValue = if (isDragging) 11f else 6f,
+            targetValue = if (isDragging) 12f else 6f,
             animationSpec = spring(
-                dampingRatio = if (isDragging) 0.58f else 0.72f,
+                dampingRatio = if (isDragging) 0.56f else 0.72f,
                 stiffness = if (isDragging) 460f else 360f,
             ),
         )

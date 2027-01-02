@@ -19,7 +19,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,8 +50,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,18 +70,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,14 +114,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 3-mode Now Playing screen (`ARTWORK` default / `LYRICS` / `QUEUE`):
- * - Opens straight into Artwork mode showing static cover, Apple 3:4 live HLS video,
- *   or Spotify 9:16 Canvas depending on song fetch.
- * - `LYRICS` preserves Lyrq's iconic large 136.dp artwork header & untouched LyricsView.
- * - Only `QUEUE` shrinks the artwork into the compact 48.dp header for maximum list space.
- * - Apple Music-style pull-down & system-back exit directly from ANY mode back to MiniPlayerPill
- *   using critically damped springs and unwarped static-anchor dissolve for live HLS / Canvas.
- * - Zero text drop shadows behind song title or artist name in all scenarios.
+ * Exact Apple Music 3-mode Now Playing (`ARTWORK` default / `LYRICS` / `QUEUE`):
+ * - Matches `am_np_art.png`, `am_art.png`, and `am_np_q.png` (no cast button; lyrics-provider switch removed).
+ * - Option A: compact 50.dp header with vertically centered Title + E + Artist in BOTH Lyrics and Queue.
+ * - Apple Music animations: deck-of-cards open/dismiss from ANY mode, 1.0 <-> 0.78 play/pause breath,
+ *   unwarped static-anchor dissolve for Apple 3:4 live HLS and Spotify 9:16 Canvas, drag-to-reorder
+ *   `≡` handle & swipe-to-remove in Queue.
+ * - Zero edits to `LyricsView.kt` animations; zero text drop shadows behind title or artist.
+ * - Compilation-safe artwork fetch: never overwrites verified YouTube Music ATV covers with album-less hits compilations.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -192,7 +199,7 @@ fun NowPlayingScreen(
     }
 
     val fluidEase = remember { CubicBezierEasing(0.32f, 0f, 0.22f, 1f) }
-    val artShape = remember { RoundedCornerShape(12.dp) }
+    val artHeroShape = remember { RoundedCornerShape(14.dp) }
     val artCompactShape = remember { RoundedCornerShape(8.dp) }
 
     val hasPrevious = queueState.items.isNotEmpty()
@@ -231,7 +238,7 @@ fun NowPlayingScreen(
         }
     }
 
-    // Fetch hi-res static artwork + Apple animated / Spotify Canvas video URLs
+    // Compilation-safe artwork fetch: keep verified YT Music ATV cover unless album is verified & non-compilation.
     LaunchedEffect(track.stableKey) {
         val fallbackUrl = track.artworkUrl
         if (artworkBmp == null && !fallbackUrl.isNullOrBlank()) {
@@ -244,12 +251,16 @@ fun NowPlayingScreen(
             accentColor = extractVibrantAccent(artworkBmp)
         }
 
-        val cached = ArtworkRepository.getCachedInstant(context, track.title, track.artist)
+        val expectedAlbum = track.album.ifBlank { null }
+        val hasVerifiedYtArt = !fallbackUrl.isNullOrBlank()
+        val cached = ArtworkRepository.getCachedInstant(context, track.title, track.artist, expectedAlbum = expectedAlbum)
         if (cached != null) {
-            cached.largeBytes?.let { bytes ->
-                withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }?.let { bmp ->
-                    artworkBmp = bmp
-                    accentColor = extractVibrantAccent(bmp)
+            if (!hasVerifiedYtArt || !expectedAlbum.isNullOrBlank()) {
+                cached.largeBytes?.let { bytes ->
+                    withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }?.let { bmp ->
+                        artworkBmp = bmp
+                        accentColor = extractVibrantAccent(bmp)
+                    }
                 }
             }
             tallArtworkUrl = cached.tallMasterUrl
@@ -260,9 +271,10 @@ fun NowPlayingScreen(
             context = context,
             songName = track.title,
             artistName = track.artist,
-            albumName = track.album.ifBlank { null },
+            albumName = expectedAlbum,
             durationMs = durationMs.takeIf { it > 0L },
-            explicit = track.explicit,
+            explicit = if (track.explicit) true else null,
+            skipStaticIfUnverified = hasVerifiedYtArt && expectedAlbum.isNullOrBlank(),
             onAnimatedArtworkResolved = { tall, _ -> tallArtworkUrl = tall },
             onCanvasResolved = { canvas, _ -> canvasArtworkUrl = canvas },
         )
@@ -288,7 +300,7 @@ fun NowPlayingScreen(
             artistName = track.artist,
             albumName = track.album.ifBlank { null },
             durationMs = durationMs.takeIf { it > 0L },
-            explicit = track.explicit,
+            explicit = if (track.explicit) true else null,
             onLyricsUpdate = { updated ->
                 lyricsData = updated
                 lyricsLoading = false
@@ -338,7 +350,7 @@ fun NowPlayingScreen(
         1f
     }
 
-    // Apple Music behavior: Back exits Now Playing straight back to the app from ANY mode.
+    // Apple Music behavior: Back exits Now Playing straight to the app from ANY mode.
     BackHandler(onBack = onDismiss)
 
     val appliedAccent = if (adaptiveAccentEnabled) accentColor else null
@@ -359,7 +371,6 @@ fun NowPlayingScreen(
     val currentOnNext by rememberUpdatedState(onNext)
     val currentOnPrevious by rememberUpdatedState(onPrevious)
 
-    // Reusable Apple Music pull-to-dismiss gesture with velocity handoff & smooth spring snapback.
     fun Modifier.pullToDismiss(): Modifier = this.pointerInput(Unit) {
         val tracker = VelocityTracker()
         detectVerticalDragGestures(
@@ -438,13 +449,13 @@ fun NowPlayingScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Inner SharedTransitionLayout morphing hero <-> 136.dp Lyrics cover <-> 48.dp Queue cover
+        // Inner SharedTransitionLayout morphing Hero <-> compact 50.dp header (exact Apple Music!)
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = mode,
                 transitionSpec = {
-                    fadeIn(tween(240, easing = fluidEase)) togetherWith
-                        fadeOut(tween(180, easing = fluidEase))
+                    (fadeIn(tween(240, easing = fluidEase)) + slideInVertically(tween(260, easing = fluidEase)) { it / 28 }) togetherWith
+                        fadeOut(tween(160, easing = fluidEase))
                 },
                 label = "np_mode_morph",
             ) { currentMode ->
@@ -460,8 +471,8 @@ fun NowPlayingScreen(
                 ) { state -> if (state == EnterExitState.Visible) 1f else 0f }
 
                 val effectiveLiveReveal = (outerLiveReveal * innerLiveReveal).coerceIn(0f, 1f)
+                val activeClipShape = if (currentMode == NowPlayingMode.ARTWORK) artHeroShape else artCompactShape
 
-                val outerClipShape = if (currentMode == NowPlayingMode.QUEUE) artCompactShape else artShape
                 val outerArtSharedMod = if (outerSharedScope != null && outerVisibilityScope != null) {
                     with(outerSharedScope) {
                         Modifier.sharedBounds(
@@ -475,7 +486,7 @@ fun NowPlayingScreen(
                                 )
                             },
                             resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
-                            clipInOverlayDuringTransition = OverlayClip(outerClipShape),
+                            clipInOverlayDuringTransition = OverlayClip(activeClipShape),
                         )
                     }
                 } else {
@@ -494,7 +505,7 @@ fun NowPlayingScreen(
                             )
                         },
                         resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
-                        clipInOverlayDuringTransition = OverlayClip(outerClipShape),
+                        clipInOverlayDuringTransition = OverlayClip(activeClipShape),
                     )
                 }
 
@@ -521,20 +532,18 @@ fun NowPlayingScreen(
                                             },
                                             modifier = Modifier.fillMaxSize(),
                                         )
-                                        // Ultra-subtle lower edge tint only for dock legibility (no harsh band behind title/artist)
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .background(
                                                     Brush.verticalGradient(
                                                         0.0f to Color.Transparent,
-                                                        0.78f to Color.Transparent,
-                                                        1.0f to Color(0x55000000),
+                                                        0.80f to Color.Transparent,
+                                                        1.0f to Color(0x48000000),
                                                     ),
                                                 ),
                                         )
                                     } else {
-                                        // Apple 3:4 live HLS + S-curve mask + blurred reflection (from Lyrq)
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -568,8 +577,8 @@ fun NowPlayingScreen(
                                                     .background(
                                                         Brush.verticalGradient(
                                                             0.0f to Color.Transparent,
-                                                            0.70f to Color(0x18000000),
-                                                            1.0f to Color(0x42000000),
+                                                            0.74f to Color(0x16000000),
+                                                            1.0f to Color(0x3A000000),
                                                         ),
                                                     ),
                                             )
@@ -633,22 +642,12 @@ fun NowPlayingScreen(
 
                             var swipeX by remember { mutableFloatStateOf(0f) }
                             Column(modifier = Modifier.fillMaxSize()) {
-                                // Subtle Apple Music sheet grabber pill at top
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .statusBarsPadding()
-                                        .pullToDismiss()
-                                        .padding(top = 8.dp, bottom = 4.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    SheetGrabber()
-                                }
-
+                                // Clean full-bleed status bar space (matches am_np_art.png — no grabber bar!)
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
+                                        .statusBarsPadding()
                                         .pullToDismiss()
                                         .pointerInput(Unit) {
                                             detectHorizontalDragGestures(
@@ -666,12 +665,13 @@ fun NowPlayingScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (!isLive) {
+                                        // Exact Apple Music play/pause breath (1.0 <-> 0.78!)
                                         val scale by animateFloatAsState(
-                                            targetValue = if (isPlaying) 1f else 0.90f,
-                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
-                                            label = "static_hero_scale",
+                                            targetValue = if (isPlaying) 1f else 0.78f,
+                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+                                            label = "apple_hero_breath",
                                         )
-                                        val cardSize = (screenW - 52.dp).coerceAtMost(380.dp)
+                                        val cardSize = (screenW - 48.dp).coerceAtMost(386.dp)
                                         Box(
                                             modifier = Modifier
                                                 .size(cardSize)
@@ -679,17 +679,17 @@ fun NowPlayingScreen(
                                                 .then(outerArtSharedMod)
                                                 .then(innerArtSharedMod)
                                                 .shadow(
-                                                    elevation = if (isPlaying) 22.dp else 10.dp,
-                                                    shape = artShape,
+                                                    elevation = if (isPlaying) 26.dp else 10.dp,
+                                                    shape = artHeroShape,
                                                     clip = false,
                                                 )
-                                                .clip(artShape)
+                                                .clip(artHeroShape)
                                                 .background(Color.White.copy(alpha = 0.08f)),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Crossfade(
                                                 targetState = artImg,
-                                                animationSpec = tween(380, easing = fluidEase),
+                                                animationSpec = tween(360, easing = fluidEase),
                                                 label = "hero_art_fade",
                                             ) { bmp ->
                                                 if (bmp != null) {
@@ -707,17 +707,17 @@ fun NowPlayingScreen(
                                     }
                                 }
 
-                                // Metadata row: Title/Artist left (ZERO text shadow!) + Star + ••• right
+                                // Metadata row matching am_np_art.png (ZERO drop shadow!)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 26.dp)
-                                        .padding(bottom = 14.dp),
+                                        .padding(bottom = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                             Box(modifier = Modifier.weight(1f, fill = false)) {
                                                 FadingMarqueeText(
                                                     text = track.title,
@@ -736,15 +736,15 @@ fun NowPlayingScreen(
                                             style = TextStyle(
                                                 fontFamily = InterFont,
                                                 fontSize = 17.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = Color.White.copy(alpha = 0.72f),
+                                                fontWeight = FontWeight.Normal,
+                                                color = Color.White.copy(alpha = 0.68f),
                                             ),
                                         )
                                     }
 
                                     CircularActionButton(
                                         onClick = { AppContainer.library.toggleLike(track) },
-                                        contentDescription = if (isLiked) "Remove favorite" else "Favorite",
+                                        contentDescription = if (isLiked) "Remove favourite" else "Favourite",
                                     ) {
                                         Icon(
                                             imageVector = if (isLiked) AppIcons.StarFilled else AppIcons.StarOutline,
@@ -772,25 +772,19 @@ fun NowPlayingScreen(
                         }
 
                         NowPlayingMode.LYRICS -> {
+                            // Exact Apple Music compact 50.dp header (`am_art.png`) + untouched LyricsView!
                             Column(modifier = Modifier.fillMaxSize()) {
-                                // Pull-down dismiss grabber + LARGE 136.dp Lyrq artwork header (NOT shrunk!)
-                                Column(
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .statusBarsPadding()
                                         .pullToDismiss(),
                                 ) {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        SheetGrabber()
-                                    }
-                                    LyricsTrackHeader(
+                                    AppleCompactHeader(
                                         track = track,
                                         artwork = artworkBmp,
                                         isLiked = isLiked,
-                                        artShape = artShape,
+                                        artShape = artCompactShape,
                                         artworkModifier = outerArtSharedMod.then(innerArtSharedMod),
                                         onArtworkClick = { mode = NowPlayingMode.ARTWORK },
                                         onToggleLike = { AppContainer.library.toggleLike(track) },
@@ -798,7 +792,6 @@ fun NowPlayingScreen(
                                     )
                                 }
 
-                                // Untouched Lyrq LyricsView (zero edits to lyrics animations!)
                                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                     LyricsView(
                                         trackKey = track.stableKey,
@@ -835,21 +828,15 @@ fun NowPlayingScreen(
                         }
 
                         NowPlayingMode.QUEUE -> {
+                            // Exact Apple Music Queue (`am_np_q.png`)
                             Column(modifier = Modifier.fillMaxSize()) {
-                                // Pull-down dismiss grabber + compact 48.dp header ONLY in Queue mode
-                                Column(
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .statusBarsPadding()
                                         .pullToDismiss(),
                                 ) {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        SheetGrabber()
-                                    }
-                                    CompactTrackHeader(
+                                    AppleCompactHeader(
                                         track = track,
                                         artwork = artworkBmp,
                                         isLiked = isLiked,
@@ -861,7 +848,7 @@ fun NowPlayingScreen(
                                     )
                                 }
 
-                                // 3 equal wide rounded pills: Shuffle, Repeat, Infinity/Autoplay
+                                // 3 equal wide rounded pills (Shuffle cream-white active matching am_np_q.png!)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -870,6 +857,7 @@ fun NowPlayingScreen(
                                 ) {
                                     QueuePillToggle(
                                         active = queueState.shuffleEnabled,
+                                        activeColor = Color(0xFFEBE4DC),
                                         onClick = onToggleShuffle,
                                         contentDescription = "Shuffle",
                                         modifier = Modifier.weight(1f),
@@ -879,6 +867,7 @@ fun NowPlayingScreen(
 
                                     QueuePillToggle(
                                         active = queueState.repeatMode != RepeatMode.OFF,
+                                        activeColor = Color(0xFFEBE4DC),
                                         onClick = onCycleRepeat,
                                         contentDescription = "Repeat",
                                         modifier = Modifier.weight(1f),
@@ -893,6 +882,7 @@ fun NowPlayingScreen(
 
                                     QueuePillToggle(
                                         active = queueState.autoRadioEnabled,
+                                        activeColor = Color(0xFFEBE4DC),
                                         onClick = { onSetAutoRadio(!queueState.autoRadioEnabled) },
                                         contentDescription = "Autoplay",
                                         modifier = Modifier.weight(1f),
@@ -901,7 +891,7 @@ fun NowPlayingScreen(
                                     }
                                 }
 
-                                // Section header: Up Next / History toggle + Clear
+                                // Section header: Continue Playing / From [album] + History toggle + Clear
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -909,34 +899,48 @@ fun NowPlayingScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "Up Next",
-                                            fontFamily = DisplayFont,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (!showHistoryInQueue) Color.White else Color.White.copy(alpha = 0.45f),
-                                            modifier = Modifier.clickable { showHistoryInQueue = false },
-                                        )
-                                        Text(
-                                            text = "History",
-                                            fontFamily = DisplayFont,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (showHistoryInQueue) Color.White else Color.White.copy(alpha = 0.45f),
-                                            modifier = Modifier.clickable { showHistoryInQueue = true },
-                                        )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "Continue Playing",
+                                                fontFamily = DisplayFont,
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (!showHistoryInQueue) Color.White else Color.White.copy(alpha = 0.45f),
+                                                modifier = Modifier.clickable { showHistoryInQueue = false },
+                                            )
+                                            Text(
+                                                text = "History",
+                                                fontFamily = DisplayFont,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (showHistoryInQueue) Color.White else Color.White.copy(alpha = 0.42f),
+                                                modifier = Modifier.clickable { showHistoryInQueue = true },
+                                            )
+                                        }
+                                        if (!showHistoryInQueue && track.album.isNotBlank()) {
+                                            Text(
+                                                text = "From ${track.album}",
+                                                fontFamily = InterFont,
+                                                fontSize = 13.5.sp,
+                                                color = Color.White.copy(alpha = 0.56f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                     if (!showHistoryInQueue) {
                                         val upcomingCount = (queueState.items.size - (queueState.currentIndex + 1)).coerceAtLeast(0)
-                                        Text(
-                                            text = "Clear",
-                                            fontFamily = InterFont,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (upcomingCount > 0 || !queueState.isEmpty) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.30f),
-                                            modifier = Modifier.clickable(enabled = !queueState.isEmpty) { onClearQueue() },
-                                        )
+                                        if (upcomingCount > 0) {
+                                            Text(
+                                                text = "Clear",
+                                                fontFamily = InterFont,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                modifier = Modifier.clickable { onClearQueue() },
+                                            )
+                                        }
                                     }
                                 }
 
@@ -958,15 +962,12 @@ fun NowPlayingScreen(
                                                 contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
                                             ) {
                                                 items(historyTracks, key = { "hist_${it.stableKey}" }) { histTrack ->
-                                                    CompactQueueRow(
+                                                    AppleQueueRow(
                                                         track = histTrack,
+                                                        showHandle = false,
                                                         onClick = { onPlayTracks(listOf(histTrack), 0) },
-                                                        showReorder = false,
-                                                        canMoveUp = false,
-                                                        canMoveDown = false,
-                                                        onMoveUp = {},
-                                                        onMoveDown = {},
-                                                        onRemove = {},
+                                                        onMoveStep = {},
+                                                        modifier = Modifier.animateItem(),
                                                     )
                                                 }
                                             }
@@ -990,22 +991,58 @@ fun NowPlayingScreen(
                                                 )
                                             }
                                         } else {
+                                            val rowStepPx = with(LocalDensity.current) { 64.dp.toPx() }
                                             LazyColumn(
                                                 modifier = Modifier.fillMaxSize(),
                                                 contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
                                             ) {
-                                                itemsIndexed(upcoming, key = { offset, t -> "${upcomingStart + offset}_${t.stableKey}" }) { offset, qTrack ->
+                                                itemsIndexed(
+                                                    upcoming,
+                                                    key = { offset, t -> "q_${upcomingStart + offset}_${t.stableKey}" },
+                                                ) { offset, qTrack ->
                                                     val realIdx = upcomingStart + offset
-                                                    CompactQueueRow(
-                                                        track = qTrack,
-                                                        onClick = { onJumpToQueueIndex(realIdx) },
-                                                        showReorder = true,
-                                                        canMoveUp = realIdx > upcomingStart,
-                                                        canMoveDown = realIdx < queueState.items.lastIndex,
-                                                        onMoveUp = { onMoveQueueItem(realIdx, realIdx - 1) },
-                                                        onMoveDown = { onMoveQueueItem(realIdx, realIdx + 1) },
-                                                        onRemove = { onRemoveQueueItem(realIdx) },
+                                                    val dismissState = rememberSwipeToDismissBoxState(
+                                                        confirmValueChange = { value ->
+                                                            if (value == SwipeToDismissBoxValue.EndToStart) {
+                                                                onRemoveQueueItem(realIdx)
+                                                                true
+                                                            } else {
+                                                                false
+                                                            }
+                                                        },
                                                     )
+                                                    SwipeToDismissBox(
+                                                        state = dismissState,
+                                                        enableDismissFromStartToEnd = false,
+                                                        backgroundContent = {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .padding(end = 24.dp),
+                                                                contentAlignment = Alignment.CenterEnd,
+                                                            ) {
+                                                                Text(
+                                                                    "Remove",
+                                                                    fontFamily = InterFont,
+                                                                    fontSize = 13.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = Color(0xFFFF453A),
+                                                                )
+                                                            }
+                                                        },
+                                                        modifier = Modifier.animateItem(),
+                                                    ) {
+                                                        AppleQueueRow(
+                                                            track = qTrack,
+                                                            showHandle = true,
+                                                            onClick = { onJumpToQueueIndex(realIdx) },
+                                                            onMoveStep = { delta ->
+                                                                val target = (realIdx + delta).coerceIn(upcomingStart, queueState.items.lastIndex)
+                                                                if (target != realIdx) onMoveQueueItem(realIdx, target)
+                                                            },
+                                                            rowStepPx = rowStepPx,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1020,7 +1057,7 @@ fun NowPlayingScreen(
             }
         }
 
-        // Shared pinned bottom controls dock across ALL 3 modes (zero flicker, no shadow band behind title/artist!)
+        // Shared pinned bottom controls dock across ALL 3 modes (zero jump, zero shadow band!)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1053,22 +1090,12 @@ fun NowPlayingScreen(
     }
 }
 
-@Composable
-private fun SheetGrabber() {
-    Box(
-        modifier = Modifier
-            .size(width = 36.dp, height = 4.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.28f)),
-    )
-}
-
 /**
- * Large 136.dp artwork header for `LYRICS` mode (matches Lyrq's iconic lyrics header proportions).
- * Zero text shadow; Star + ••• pinned cleanly top-right so long titles never collide.
+ * Exact Apple Music compact 50.dp header (`am_art.png` & `am_np_q.png`).
+ * Title + E + Artist vertically dead-centered beside the cover; ZERO drop shadow.
  */
 @Composable
-private fun LyricsTrackHeader(
+private fun AppleCompactHeader(
     track: Track,
     artwork: Bitmap?,
     isLiked: Boolean,
@@ -1082,116 +1109,13 @@ private fun LyricsTrackHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(136.dp)
-                .then(artworkModifier)
-                .clip(artShape)
-                .background(Color.White.copy(alpha = 0.10f))
-                .clickable(onClick = onArtworkClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Crossfade(targetState = artImg, animationSpec = tween(320), label = "lyrics_hdr_art") { bmp ->
-                if (bmp != null) {
-                    Image(bitmap = bmp, contentDescription = track.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    Text("♪", color = Color.White.copy(alpha = 0.35f), fontSize = 32.sp)
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .height(136.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            // Top-right action buttons (zero collision with title/artist)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularActionButton(onClick = onToggleLike, contentDescription = if (isLiked) "Remove favorite" else "Favorite") {
-                    Icon(
-                        imageVector = if (isLiked) AppIcons.StarFilled else AppIcons.StarOutline,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                CircularActionButton(onClick = onMoreClick, contentDescription = "More options") {
-                    Icon(
-                        imageVector = AppIcons.MoreHoriz,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-            }
-
-            // Crisp title + artist (NO shadow!)
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(modifier = Modifier.weight(1f, fill = false)) {
-                        FadingMarqueeText(
-                            text = track.title,
-                            style = TextStyle(
-                                fontFamily = DisplayFont,
-                                fontSize = 21.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            ),
-                        )
-                    }
-                    if (track.explicit) ExplicitBadge()
-                }
-                FadingMarqueeText(
-                    text = track.artist,
-                    style = TextStyle(
-                        fontFamily = InterFont,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.70f),
-                    ),
-                )
-            }
-        }
-    }
-}
-
-/**
- * Compact 48.dp header used ONLY in `QUEUE` mode so upcoming tracks get maximum vertical space.
- */
-@Composable
-private fun CompactTrackHeader(
-    track: Track,
-    artwork: Bitmap?,
-    isLiked: Boolean,
-    artShape: RoundedCornerShape,
-    artworkModifier: Modifier,
-    onArtworkClick: () -> Unit,
-    onToggleLike: () -> Unit,
-    onMoreClick: () -> Unit,
-) {
-    val artImg = remember(artwork) { artwork?.asImageBitmap() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 10.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(50.dp)
                 .then(artworkModifier)
                 .clip(artShape)
                 .background(Color.White.copy(alpha = 0.10f))
@@ -1226,12 +1150,12 @@ private fun CompactTrackHeader(
                     fontFamily = InterFont,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Normal,
-                    color = Color.White.copy(alpha = 0.65f),
+                    color = Color.White.copy(alpha = 0.68f),
                 ),
             )
         }
 
-        CircularActionButton(onClick = onToggleLike, contentDescription = if (isLiked) "Remove favorite" else "Favorite") {
+        CircularActionButton(onClick = onToggleLike, contentDescription = if (isLiked) "Remove favourite" else "Favourite") {
             Icon(
                 imageVector = if (isLiked) AppIcons.StarFilled else AppIcons.StarOutline,
                 contentDescription = null,
@@ -1274,13 +1198,14 @@ private fun CircularActionButton(
 @Composable
 private fun QueuePillToggle(
     active: Boolean,
+    activeColor: Color,
     onClick: () -> Unit,
     contentDescription: String,
     modifier: Modifier = Modifier,
     icon: @Composable (tint: Color) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val bgColor = if (active) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f)
+    val bgColor = if (active) activeColor else Color.White.copy(alpha = 0.15f)
     val tint = if (active) Color(0xFF141418) else Color.White
     Box(
         modifier = modifier
@@ -1300,7 +1225,7 @@ private fun ExplicitBadge() {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(3.dp))
-            .background(Color.White.copy(alpha = 0.65f))
+            .background(Color.White.copy(alpha = 0.56f))
             .padding(horizontal = 4.dp, vertical = 1.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1309,42 +1234,43 @@ private fun ExplicitBadge() {
             fontFamily = InterFont,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF1C1C1E),
+            color = Color(0xFF18181A),
         )
     }
 }
 
 @Composable
-private fun CompactQueueRow(
+private fun AppleQueueRow(
     track: Track,
+    showHandle: Boolean,
     onClick: () -> Unit,
-    showReorder: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onRemove: () -> Unit,
+    onMoveStep: (Int) -> Unit,
+    rowStepPx: Float = 160f,
+    modifier: Modifier = Modifier,
 ) {
-    val artShape = RoundedCornerShape(LayoutTokens.RowArtRadius)
+    val artShape = RoundedCornerShape(8.dp)
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .height(64.dp)
             .clickable(onClick = onClick)
-            .padding(start = 24.dp, end = if (showReorder) 10.dp else 24.dp, top = 7.dp, bottom = 7.dp),
+            .padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ArtworkImage(
             url = track.artworkUrl,
             contentDescription = track.title,
             shape = artShape,
-            modifier = Modifier.size(46.dp),
+            modifier = Modifier.size(50.dp),
         )
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 track.title,
                 fontFamily = InterFont,
-                fontSize = 15.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White,
                 maxLines = 1,
@@ -1353,21 +1279,45 @@ private fun CompactQueueRow(
             Text(
                 track.artist,
                 fontFamily = InterFont,
-                fontSize = 13.sp,
-                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 13.5.sp,
+                color = Color.White.copy(alpha = 0.60f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (showReorder) {
-            IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(30.dp)) {
-                Icon(AppIcons.ArrowUp, contentDescription = "Move up", tint = if (canMoveUp) Color.White.copy(alpha = 0.68f) else Color.White.copy(alpha = 0.16f), modifier = Modifier.size(16.dp))
-            }
-            IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(30.dp)) {
-                Icon(AppIcons.ArrowDown, contentDescription = "Move down", tint = if (canMoveDown) Color.White.copy(alpha = 0.68f) else Color.White.copy(alpha = 0.16f), modifier = Modifier.size(16.dp))
-            }
-            IconButton(onClick = onRemove, modifier = Modifier.size(30.dp)) {
-                Icon(AppIcons.Close, contentDescription = "Remove", tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(15.dp))
+        if (showHandle) {
+            // Sleek Apple Music 3-line drag handle `≡` (drag vertically to reorder, swipe row left to remove!)
+            Box(
+                modifier = Modifier
+                    .size(width = 40.dp, height = 48.dp)
+                    .pointerInput(track.stableKey) {
+                        detectVerticalDragGestures(
+                            onDragStart = { dragAccum = 0f },
+                            onVerticalDrag = { change, delta ->
+                                change.consume()
+                                dragAccum += delta
+                                if (dragAccum >= rowStepPx * 0.75f) {
+                                    dragAccum = 0f
+                                    onMoveStep(1)
+                                } else if (dragAccum <= -rowStepPx * 0.75f) {
+                                    dragAccum = 0f
+                                    onMoveStep(-1)
+                                }
+                            },
+                            onDragEnd = { dragAccum = 0f },
+                            onDragCancel = { dragAccum = 0f },
+                        )
+                    },
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Canvas(modifier = Modifier.size(width = 18.dp, height = 14.dp)) {
+                    val sw = 1.9.dp.toPx()
+                    val c = Color.White.copy(alpha = 0.40f)
+                    listOf(0.16f, 0.50f, 0.84f).forEach { fy ->
+                        val y = size.height * fy
+                        drawLine(c, Offset(0f, y), Offset(size.width, y), strokeWidth = sw, cap = StrokeCap.Round)
+                    }
+                }
             }
         }
     }

@@ -175,60 +175,67 @@ fun HomeScreen(
                     }
                 }
             } else {
-                // 2. Speed Dial — clean 3x2 square artwork tile grid (BitChord signature)
-                if (speedDialTracks.size >= 3) {
-                    item("speed_dial") {
+                // 2. Top Picks for You — tall Apple Music poster cards (`am_home.png` signature)
+                if (topPicks.isNotEmpty()) {
+                    item("top_picks") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionHeader(title = "Speed dial")
-                            Column(
-                                modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            SectionHeader(title = "Top Picks for You")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = LayoutTokens.PageGutter),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                speedDialTracks.chunked(3).forEach { rowItems ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        rowItems.forEach { track ->
-                                            SpeedDialTile(
-                                                track = track,
-                                                isCurrent = track.stableKey == currentTrackKey,
-                                                onClick = {
-                                                    val idx = speedDialTracks.indexOfFirst { it.stableKey == track.stableKey }.coerceAtLeast(0)
-                                                    onPlayTracks(speedDialTracks, idx)
-                                                },
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                        repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
-                                    }
+                                items(topPicks, key = { "tp_${itemKey(it)}" }) { item ->
+                                    TopPickPosterCard(
+                                        item = item,
+                                        onClick = {
+                                            when (item) {
+                                                is ShelfItem.TrackItem -> onPlayTracks(listOf(item.track), 0)
+                                                is ShelfItem.AlbumItem -> onOpenAlbum(item.album)
+                                                is ShelfItem.ArtistItem -> onOpenArtist(item.artist)
+                                                is ShelfItem.PlaylistItem -> onOpenPlaylist(item.playlist)
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                // 3. Loading Skeletons (exact shape match to real shelves)
+                // 3. Recently Played — Apple Music square row with chevron (`am_home.png`)
+                if (speedDialTracks.isNotEmpty()) {
+                    item("recently_played") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader(title = "Recently Played ›")
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = LayoutTokens.PageGutter),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(speedDialTracks.size, key = { "rp_${speedDialTracks[it].stableKey}_$it" }) { idx ->
+                                    val track = speedDialTracks[idx]
+                                    ShelfCard(
+                                        title = track.title,
+                                        subtitle = track.artist,
+                                        artworkUrl = track.artworkUrl,
+                                        size = 156.dp,
+                                        onClick = { onPlayTracks(speedDialTracks, idx) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Loading Skeletons (exact shape match to real shelves)
                 if (loading && shelves.isEmpty()) {
                     item("home_skeleton") {
                         Column(verticalArrangement = Arrangement.spacedBy(LayoutTokens.SectionGap)) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = LayoutTokens.PageGutter),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                ShimmerBox(Modifier.width(120.dp).height(20.dp), RoundedCornerShape(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    repeat(3) {
-                                        ShimmerBox(Modifier.weight(1f).aspectRatio(1f), RoundedCornerShape(10.dp))
-                                    }
-                                }
-                            }
                             Row(
                                 modifier = Modifier.padding(start = LayoutTokens.PageGutter),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                repeat(3) {
-                                    ShimmerBox(Modifier.width(172.dp).height(220.dp), RoundedCornerShape(14.dp))
+                                repeat(2) {
+                                    ShimmerBox(Modifier.width(216.dp).height(268.dp), RoundedCornerShape(16.dp))
                                 }
                             }
                             TrackListSkeleton(count = 4)
@@ -236,7 +243,7 @@ fun HomeScreen(
                     }
                 }
 
-                // 4. Empty / Retry State
+                // 5. Empty / Retry State
                 if (!loading && shelves.isEmpty()) {
                     item("home_empty") {
                         Column(
@@ -253,33 +260,6 @@ fun HomeScreen(
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = PlayerColors.Primary, contentColor = PlayerColors.OnPrimary),
                             ) { Text("Retry", style = MaterialTheme.typography.labelMedium) }
-                        }
-                    }
-                }
-
-                // 5. Top Picks — tall editorial artwork cards (pure monochrome typography, zero loud tint)
-                if (topPicks.isNotEmpty()) {
-                    item("top_picks") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionHeader(title = "Top picks")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = LayoutTokens.PageGutter),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                items(topPicks, key = { "tp_${itemKey(it)}" }) { item ->
-                                    TopPickPosterCard(
-                                        item = item,
-                                        onClick = {
-                                            when (item) {
-                                                is ShelfItem.TrackItem -> onPlayTracks(listOf(item.track), 0)
-                                                is ShelfItem.AlbumItem -> onOpenAlbum(item.album)
-                                                is ShelfItem.ArtistItem -> onOpenArtist(item.artist)
-                                                is ShelfItem.PlaylistItem -> onOpenPlaylist(item.playlist)
-                                            }
-                                        },
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -443,13 +423,13 @@ private fun TopPickPosterCard(
         is ShelfItem.PlaylistItem -> item.playlist.artworkUrl
     }
     val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(16.dp)
 
-    // Caption sits cleanly BELOW the artwork so baked-in playlist cover text never collides!
+    // Caption sits cleanly BELOW the tall Apple Music poster card (`am_home.png`).
     Column(
         modifier = Modifier
-            .width(172.dp)
-            .pressScale(interaction, 0.96f)
+            .width(216.dp)
+            .pressScale(interaction, 0.965f)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         ArtworkImage(
@@ -457,8 +437,8 @@ private fun TopPickPosterCard(
             contentDescription = title,
             shape = shape,
             modifier = Modifier
-                .width(172.dp)
-                .height(210.dp)
+                .width(216.dp)
+                .height(268.dp)
                 .thumbnailBorder(shape),
         )
         Spacer(Modifier.height(8.dp))
